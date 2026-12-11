@@ -125,15 +125,19 @@ struct BangumiDetailView: View {
             }
             requestJSON("https://api.bilibili.com/pgc/web/season/section?season_id=\(bangumiData.seasonId)", headers: headers) { respJson, isSuccess in
                 if isSuccess {
+                    if !CheckBApiError(from: respJson) { return }
                     epDatas.removeAll()
                     for ep in respJson["result"]["main_section"]["episodes"] {
                         epDatas.append(BangumiEp(aid: ep.1["aid"].int64 ?? 0, epid: ep.1["id"].int64 ?? 0, cid: ep.1["cid"].int64 ?? 0, cover: ep.1["cover"].string ?? "E", title: ep.1["title"].string ?? "[加载失败]", longTitle: ep.1["long_title"].string ?? "[加载失败]"))
                     }
+                    guard !epDatas.isEmpty else { return }
                     #if !os(watchOS)
                     requestJSON("https://api.bilibili.com/pgc/player/web/playurl?ep_id=\(epDatas[0].epid)&qn=16&fnval=1", headers: headers) { respJson, isSuccess in
                         if isSuccess {
                             if !CheckBApiError(from: respJson) { return }
-                            bangumiLink = respJson["result"]["durl"][0]["url"].string!.replacingOccurrences(of: "\\u0026", with: "&")
+                            if let playURL = respJson["result"]["durl"][0]["url"].string {
+                                bangumiLink = playURL.replacingOccurrences(of: "\\u0026", with: "&")
+                            }
                             isDecoded = true
                         }
                     }
@@ -256,7 +260,9 @@ struct BangumiDetailView: View {
                                     isLoading = false
                                     return
                                 }
-                                bangumiLink = respJson["result"]["video_info"]["durl"][0]["url"].string!.replacingOccurrences(of: "\\u0026", with: "&")
+                                if let playURL = respJson["result"]["video_info"]["durl"][0]["url"].string {
+                                    bangumiLink = playURL.replacingOccurrences(of: "\\u0026", with: "&")
+                                }
                                 isBangumiPlayerPresented = true
                                 isLoading = false
                             }
@@ -284,7 +290,9 @@ struct BangumiDetailView: View {
                                 requestJSON("https://api.bilibili.com/pgc/player/web/v2/playurl?ep_id=\(epDatas[i].epid)&qn=64&fnval=1&session=5a90f7022988409ff9fa72a3c25cd576", headers: headers) { respJson, isSuccess in
                                     if isSuccess {
                                         if !CheckBApiError(from: respJson) { return }
-                                        bangumiLink = respJson["result"]["video_info"]["durl"][0]["url"].string!.replacingOccurrences(of: "\\u0026", with: "&")
+                                        if let playURL = respJson["result"]["video_info"]["durl"][0]["url"].string {
+                                            bangumiLink = playURL.replacingOccurrences(of: "\\u0026", with: "&")
+                                        }
                                     }
                                 }
                             }, label: {

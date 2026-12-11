@@ -73,6 +73,8 @@ struct VideoPlayerView: View {
     @State private var playProgressTimer: Timer?
     @State private var player = AVPlayer()
     @State private var isPlaybackErrorPresented = false
+    @State private var playbackErrorMessage = "播放地址无效，请返回重试或更换解析源。"
+    @State private var itemStatusObservation: NSKeyValueObservation?
     @State private var isFinishedInit = false
     @State private var willBeginFullScreenPresentation = false
     @State private var showDanmakus = [[String: String]]()
@@ -90,16 +92,21 @@ struct VideoPlayerView: View {
                                     ForEach(0...4, id: \.self) { i in
                                         ZStack {
                                             ForEach(0..<showDanmakus.count, id: \.self) { j in
-                                                if j % 5 == i {
-                                                    if showDanmakus[j]["Type"]! == "1" || showDanmakus[j]["Type"]! == "2" || showDanmakus[j]["Type"]! == "3" {
-                                                        if Double(showDanmakus[j]["Appear"]!)! < player.currentTime().seconds + 10 && Double(showDanmakus[j]["Appear"]!)! + 10 > player.currentTime().seconds {
-                                                            Text(showDanmakus[j]["Text"]!)
-                                                                .font(.system(size: 14))
-                                                                .foregroundColor(Color(hex: Int(showDanmakus[j]["Color"]!)!))
-                                                                .frame(maxWidth: .infinity)
-                                                                .offset(x: Double(showDanmakus[j]["Appear"]!)! * 50)
-                                                        }
-                                                    }
+                                                if j % 5 == i,
+                                                   let type = showDanmakus[j]["Type"],
+                                                   type == "1" || type == "2" || type == "3",
+                                                   let appearStr = showDanmakus[j]["Appear"],
+                                                   let appear = Double(appearStr),
+                                                   appear < player.currentTime().seconds + 10,
+                                                   appear + 10 > player.currentTime().seconds,
+                                                   let text = showDanmakus[j]["Text"],
+                                                   let colorStr = showDanmakus[j]["Color"],
+                                                   let color = Int(colorStr) {
+                                                    Text(text)
+                                                        .font(.system(size: 14))
+                                                        .foregroundColor(Color(hex: color))
+                                                        .frame(maxWidth: .infinity)
+                                                        .offset(x: appear * 50)
                                                 }
                                             }
                                         }
@@ -114,24 +121,34 @@ struct VideoPlayerView: View {
                             VStack {
                                 if isShowTopDanmaku {
                                     ForEach(0..<showDanmakus.count, id: \.self) { i in
-                                        if showDanmakus[i]["Type"]! == "5" {
-                                            if Double(showDanmakus[i]["Appear"]!)! < player.currentTime().seconds + 5 && Double(showDanmakus[i]["Appear"]!)! + 5 > player.currentTime().seconds {
-                                                Text(showDanmakus[i]["Text"]!)
-                                                    .font(.system(size: 14))
-                                                    .foregroundColor(Color(hex: Int(showDanmakus[i]["Color"]!)!))
-                                            }
+                                        if let type = showDanmakus[i]["Type"], type == "5",
+                                           let appearStr = showDanmakus[i]["Appear"],
+                                           let appear = Double(appearStr),
+                                           appear < player.currentTime().seconds + 5,
+                                           appear + 5 > player.currentTime().seconds,
+                                           let text = showDanmakus[i]["Text"],
+                                           let colorStr = showDanmakus[i]["Color"],
+                                           let color = Int(colorStr) {
+                                            Text(text)
+                                                .font(.system(size: 14))
+                                                .foregroundColor(Color(hex: color))
                                         }
                                     }
                                 }
                                 Spacer()
                                 if isShowBottomDanmaku {
                                     ForEach(0..<showDanmakus.count, id: \.self) { i in
-                                        if showDanmakus[i]["Type"]! == "4" {
-                                            if Double(showDanmakus[i]["Appear"]!)! < player.currentTime().seconds + 5 && Double(showDanmakus[i]["Appear"]!)! + 5 > player.currentTime().seconds {
-                                                Text(showDanmakus[i]["Text"]!)
-                                                    .font(.system(size: 14))
-                                                    .foregroundColor(Color(hex: Int(showDanmakus[i]["Color"]!)!))
-                                            }
+                                        if let type = showDanmakus[i]["Type"], type == "4",
+                                           let appearStr = showDanmakus[i]["Appear"],
+                                           let appear = Double(appearStr),
+                                           appear < player.currentTime().seconds + 5,
+                                           appear + 5 > player.currentTime().seconds,
+                                           let text = showDanmakus[i]["Text"],
+                                           let colorStr = showDanmakus[i]["Color"],
+                                           let color = Int(colorStr) {
+                                            Text(text)
+                                                .font(.system(size: 14))
+                                                .foregroundColor(Color(hex: color))
                                         }
                                     }
                                 }
@@ -166,16 +183,21 @@ struct VideoPlayerView: View {
                                     ForEach(0...3, id: \.self) { i in
                                         ZStack {
                                             ForEach(0..<showDanmakus.count, id: \.self) { j in
-                                                if j % 4 == i {
-                                                    if showDanmakus[j]["Type"]! == "1" || showDanmakus[j]["Type"]! == "2" || showDanmakus[j]["Type"]! == "3" {
-                                                        if Double(showDanmakus[j]["Appear"]!)! < player.currentTime().seconds + 10 && Double(showDanmakus[j]["Appear"]!)! + 10 > player.currentTime().seconds {
-                                                            Text(showDanmakus[j]["Text"]!)
-                                                                .font(.system(size: 12))
-                                                                .foregroundColor(Color(hex: Int(showDanmakus[j]["Color"]!)!))
-                                                                .frame(maxWidth: .infinity)
-                                                                .offset(x: Double(showDanmakus[j]["Appear"]!)! * 50)
-                                                        }
-                                                    }
+                                                if j % 4 == i,
+                                                   let type = showDanmakus[j]["Type"],
+                                                   type == "1" || type == "2" || type == "3",
+                                                   let appearStr = showDanmakus[j]["Appear"],
+                                                   let appear = Double(appearStr),
+                                                   appear < player.currentTime().seconds + 10,
+                                                   appear + 10 > player.currentTime().seconds,
+                                                   let text = showDanmakus[j]["Text"],
+                                                   let colorStr = showDanmakus[j]["Color"],
+                                                   let color = Int(colorStr) {
+                                                    Text(text)
+                                                        .font(.system(size: 12))
+                                                        .foregroundColor(Color(hex: color))
+                                                        .frame(maxWidth: .infinity)
+                                                        .offset(x: appear * 50)
                                                 }
                                             }
                                         }
@@ -331,6 +353,7 @@ struct VideoPlayerView: View {
                 let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15", "Referer": "https://www.bilibili.com"]])
                 let item = AVPlayerItem(asset: asset)
                 player = AVPlayer(playerItem: item)
+                observePlaybackFailure(item)
                 player.play()
                 
                 player.seek(to: CMTime(seconds: UserDefaults.standard.double(forKey: "\(videoBvid)\(videoCID)PlayTime"), preferredTimescale: 1))
@@ -380,20 +403,28 @@ struct VideoPlayerView: View {
             }
         }
         .onDisappear {
+            itemStatusObservation?.invalidate()
+            itemStatusObservation = nil
             #if !os(watchOS)
-            guard !willBeginFullScreenPresentation else {
+            if willBeginFullScreenPresentation {
                 willBeginFullScreenPresentation = false
                 return
             }
             if willEnterGoodVideo {
                 didEnterGoodVideo = true
                 willEnterGoodVideo = false
+                playerTimer?.invalidate()
+                playerTimer = nil
+                playProgressTimer?.invalidate()
+                playProgressTimer = nil
                 player.pause()
                 return
             }
             #endif
             playerTimer?.invalidate()
+            playerTimer = nil
             playProgressTimer?.invalidate()
+            playProgressTimer = nil
             player.pause()
             if (player.currentItem?.duration.seconds ?? 0) - player.currentTime().seconds > 10 {
                 UserDefaults.standard.set(player.currentTime().seconds, forKey: "\(videoBvid)\(videoCID)PlayTime")
@@ -412,6 +443,7 @@ struct VideoPlayerView: View {
             let item = AVPlayerItem(asset: asset)
             player.pause()
             player = AVPlayer(playerItem: item)
+            observePlaybackFailure(item)
             player.play()
             player.seek(to: CMTime(seconds: UserDefaults.standard.double(forKey: "\(videoBvid)\(videoCID)PlayTime"), preferredTimescale: 1))
             
@@ -437,17 +469,40 @@ struct VideoPlayerView: View {
         .alert("无法播放视频", isPresented: $isPlaybackErrorPresented) {
             Button("好", role: .cancel) {}
         } message: {
-            Text("播放地址无效，请返回重试或更换解析源。")
+            Text(playbackErrorMessage)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemFailedToPlayToEndTime)) { notification in
+            if let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error {
+                playbackErrorMessage = error.localizedDescription
+            } else {
+                playbackErrorMessage = "播放中断，请重试。"
+            }
+            isPlaybackErrorPresented = true
+        }
+    }
+    
+    func observePlaybackFailure(_ item: AVPlayerItem) {
+        itemStatusObservation?.invalidate()
+        itemStatusObservation = item.observe(\.status, options: [.new]) { observedItem, _ in
+            guard observedItem.status == .failed else { return }
+            DispatchQueue.main.async {
+                playbackErrorMessage = observedItem.error?.localizedDescription ?? "视频加载失败，请检查网络后重试。"
+                isPlaybackErrorPresented = true
+            }
         }
     }
     
     @_optimize(speed)
     @inline(__always)
     func UpdateDanmaku() {
+        let requestedCID = videoCID
         AF.request("https://api.bilibili.com/x/v1/dm/list.so?oid=\(videoCID)").response { response in
+            guard requestedCID == videoCID else { return }
             if let respData = response.data, let danmakus = String(data: respData, encoding: .utf8) {
                 if danmakus.contains("<d p=\"") {
-                    let danmakuOnly = danmakus.split(separator: "</source>")[1].split(separator: "</i>")[0]
+                    let sourceParts = danmakus.split(separator: "</source>")
+                    guard sourceParts.count >= 2 else { return }
+                    let danmakuOnly = sourceParts[1].split(separator: "</i>")[0]
                     let danmakuSpd = danmakuOnly.split(separator: "</d>")
                     for singleDanmaku in danmakuSpd {
                         let p = singleDanmaku.split(separator: "<d p=\"")[0].split(separator: "\"")[0]
@@ -456,8 +511,9 @@ struct VideoPlayerView: View {
                         for p in spdP {
                             stredSpdP.append(String(p))
                         }
+                        guard stredSpdP.count >= 6 else { continue }
                         if singleDanmaku.split(separator: "\">").count < 2 {
-                            return
+                            continue
                         }
                         let danmakuText = String(singleDanmaku.split(separator: "\">")[1].split(separator: "</d>")[0])
                         if stredSpdP[5] == "0" {
@@ -465,40 +521,51 @@ struct VideoPlayerView: View {
                         }
                     }
                     showDanmakus.sort { dict1, dict2 in
-                        if let time1 = dict1["Appear"], let time2 = dict2["Appear"] {
-                            return Double(time1)! < Double(time2)!
+                        if let time1 = dict1["Appear"], let time2 = dict2["Appear"],
+                           let double1 = Double(time1), let double2 = Double(time2) {
+                            return double1 < double2
                         }
                         return false
                     }
                     guard showDanmakus.count > 1 else { return }
                     var removedCount = 0
-                    for i in 1..<showDanmakus.count {
+                    var i = 1
+                    while i < showDanmakus.count {
                         if showDanmakus.count - removedCount - i <= 0 {
                             break
                         }
-                        if (Double(showDanmakus[i]["Appear"]!)! - Double(showDanmakus[i - 1]["Appear"]!)!) < 1 {
+                        if let appearStr = showDanmakus[i]["Appear"], let appear = Double(appearStr),
+                           let prevAppearStr = showDanmakus[i - 1]["Appear"], let prevAppear = Double(prevAppearStr),
+                           (appear - prevAppear) < 1 {
                             showDanmakus.remove(at: i)
-                            removedCount++
+                            removedCount += 1
+                        } else {
+                            i += 1
                         }
                     }
                     removedCount = 0
                     var previousTopDanmakuIndex: Int?
                     var previousBottomDanmakuIndex: Int?
-                    for i in 1..<showDanmakus.count {
+                    i = 1
+                    while i < showDanmakus.count {
                         if showDanmakus.count - removedCount - i <= 0 {
                             break
                         }
-                        let type = showDanmakus[i]["Type"]!
-                        if type == "5" || type == "4" {
-                            if let preIndex = type == "5" ? previousTopDanmakuIndex : previousBottomDanmakuIndex {
-                                if Double(showDanmakus[i]["Appear"]!)! - Double(showDanmakus[preIndex]["Appear"]!)! < 10 {
-                                    showDanmakus.remove(at: i)
-                                    removedCount++
-                                    continue
-                                }
+                        if let type = showDanmakus[i]["Type"], type == "5" || type == "4" {
+                            let preIndex = type == "5" ? previousTopDanmakuIndex : previousBottomDanmakuIndex
+                            if let preIndexVal = preIndex,
+                               let appearStr = showDanmakus[i]["Appear"], let appear = Double(appearStr),
+                               let prevAppearStr = showDanmakus[preIndexVal]["Appear"], let prevAppear = Double(prevAppearStr),
+                               (appear - prevAppear) < 10 {
+                                showDanmakus.remove(at: i)
+                                removedCount += 1
+                                i += 1
+                                continue
                             }
-                            { () -> UnsafeMutablePointer<Int?> in if type == "5" { &&previousTopDanmakuIndex } else { &&previousBottomDanmakuIndex } }().pointee = i
+                            if type == "5" { previousTopDanmakuIndex = i }
+                            else { previousBottomDanmakuIndex = i }
                         }
+                        i += 1
                     }
 #if !os(watchOS)
                     if showDanmakus.count > 500 {

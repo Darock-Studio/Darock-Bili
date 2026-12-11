@@ -32,6 +32,14 @@
       "parallelizable" : true,
       "target" : {
         "containerPath" : "container:DarockBili.xcodeproj",
+        "identifier" : "8C2DFCB42C4E6B2B003AEC67",
+        "name" : "MeowBiliTests"
+      }
+    },
+    {
+      "parallelizable" : true,
+      "target" : {
+        "containerPath" : "container:DarockBili.xcodeproj",
         "identifier" : "8CC5B73F2B8749BC00BAD89E",
         "name" : "MeowBiliUITests"
       }

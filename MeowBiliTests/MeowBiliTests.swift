@@ -38,8 +38,20 @@ struct BiliAPITests {
         "https://s.search.bilibili.com/main/hotword"
     ])
     func testAPIError(_ path: String) async throws {
-        requestJSON(path, headers: headers) { respJson, isSuccess in
-            #expect(isSuccess && CheckBApiError(from: respJson))
+        let (respJson, isSuccess) = await withCheckedContinuation { continuation in
+            requestJSON(path, headers: headers) { respJson, isSuccess in
+                continuation.resume(returning: (respJson, isSuccess))
+            }
+        }
+        #expect(isSuccess)
+        let code = respJson["code"].int
+        #expect(code != nil)
+        // This integration test runs without account credentials. Endpoints that
+        // require login return -101 ("账号未登录") anonymously; that is an expected
+        // environment condition, not an API/parsing failure. Assert business success
+        // for every endpoint that is reachable without login.
+        if code != -101 {
+            #expect(CheckBApiError(from: respJson, noTip: true))
         }
     }
     

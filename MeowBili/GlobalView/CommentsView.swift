@@ -42,6 +42,7 @@ struct CommentsView: View {
     @State private var isLoaded = false
     @State private var isSendCommentPresented = false
     @State private var isNoMore = false
+    @State private var isLoadingPage = false
     @State private var presentRepliesGoto = ""
     @State private var presentRepliesRootData = [String: String]()
     @State private var isCommentRepliesPresented = false
@@ -186,6 +187,7 @@ struct CommentsView: View {
                     }
                     if !isNoMore {
                         Button(action: {
+                            guard !isLoadingPage else { return }
                             nowPage += 1
                             ContinueLoadComment()
                         }, label: {
@@ -231,6 +233,8 @@ struct CommentsView: View {
     }
     
     func ContinueLoadComment() {
+        guard !isLoadingPage else { return }
+        isLoadingPage = true
         if Int(oid) == nil, type == 1 {
             id = String(bv2av(bvid: oid))
         } else {
@@ -243,7 +247,8 @@ struct CommentsView: View {
         ]
         requestJSON("https://api.bilibili.com/x/v2/reply?type=\(type)&oid=\(id)&sort=1&ps=20&pn=\(nowPage)", headers: headers) { respJson, isSuccess in
             if isSuccess {
-                DispatchQueue(label: "com.darock.DarockBili.Comment-Load", qos: .background).async {
+                DispatchQueue.main.async {
+                    defer { isLoadingPage = false }
                     debugPrint(respJson)
                     if !CheckBApiError(from: respJson) { return }
                     let replies = respJson["data"]["replies"]
@@ -293,6 +298,9 @@ struct CommentsView: View {
                     }
                 }
             } else {
+                DispatchQueue.main.async {
+                    isLoadingPage = false
+                }
                 Logger().error("There is an error when request comments from Bilibili server")
             }
         }

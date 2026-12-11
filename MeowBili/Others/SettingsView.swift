@@ -217,6 +217,7 @@ struct SettingsView: View {
                     .buttonBorderShape(.roundedRectangle(radius: 13))
                     .alert("Settings.log-out", isPresented: $isLogoutAlertPresented, actions: {
                         Button(role: .destructive, action: {
+                            removeCurrentAccountFromSavedList(dedeUserID)
                             dedeUserID = ""
                             dedeUserID__ckMd5 = ""
                             sessdata = ""
@@ -380,7 +381,7 @@ struct SettingsView: View {
                         Text("Settings.about")
                     }
                 })
-                if (Bundle.main.infoDictionary?["CFBundleIdentifier"] as! String) == "com.darock.DarockBili.watchkitapp" {
+                if (Bundle.main.infoDictionary?["CFBundleIdentifier"] as? String ?? "") == "com.darock.DarockBili.watchkitapp" {
                     NavigationLink(destination: { SoftwareUpdateView().navigationTitle("Settings.update") }, label: {
                         HStack {
                             ZStack {
@@ -421,6 +422,7 @@ struct SettingsView: View {
                     .buttonBorderShape(.roundedRectangle(radius: 13))
                     .alert("Settings.log-out", isPresented: $isLogoutAlertPresented, actions: {
                         Button(role: .destructive, action: {
+                            removeCurrentAccountFromSavedList(dedeUserID)
                             dedeUserID = ""
                             dedeUserID__ckMd5 = ""
                             sessdata = ""
@@ -863,7 +865,7 @@ struct StorageSettingsView: View {
                                             .frame(width: 5)
                                         VStack {
                                             HStack {
-                                                Text("喵哩喵哩 (\(String(try! String(contentsOf: Bundle.main.url(forResource: "SemanticVersion", withExtension: "drkdatas")!).split(separator: "\n")[0])))")
+                                                Text("喵哩喵哩 (\(appSemanticVersion))")
                                                 Spacer()
                                             }
                                             HStack {
@@ -892,7 +894,7 @@ struct StorageSettingsView: View {
                                     .frame(width: 5)
                                 VStack {
                                     HStack {
-                                        Text("喵哩喵哩 (\(String(try! String(contentsOf: Bundle.main.url(forResource: "SemanticVersion", withExtension: "drkdatas")!).split(separator: "\n")[0])))")
+                                        Text("喵哩喵哩 (\(appSemanticVersion))")
                                         Spacer()
                                     }
                                     HStack {
@@ -1005,16 +1007,17 @@ struct StorageSettingsView: View {
                     let files = AppFileManager(path: "dlds").GetRoot() ?? [[String: String]]()
                     for file in files {
                         debugPrint(file)
-                        if !Bool(file["isDirectory"]!)! {
-                            let name = file["name"]!
-                            let nameWithOutSuffix = String(name.split(separator: ".")[0])
-                            if UserDefaults.standard.dictionary(forKey: nameWithOutSuffix) != nil {
-                                var dicV = UserDefaults.standard.dictionary(forKey: nameWithOutSuffix)! as! [String: String]
+                        if !(Bool(file["isDirectory"] ?? "false") ?? false) {
+                            let name = file["name"] ?? ""
+                            let nameWithOutSuffix = String(name.split(separator: ".").first ?? "")
+                            if let rawDict = UserDefaults.standard.dictionary(forKey: nameWithOutSuffix),
+                               var dicV = rawDict as? [String: String] {
                                 if let p = dicV["Path"] {
                                     if p.contains("/") {
-                                        dicV.updateValue(String(p.split(separator: "/").last!), forKey: "Path")
+                                        let fileName = String(p.split(separator: "/").last ?? "")
+                                        dicV.updateValue(fileName, forKey: "Path")
                                         do {
-                                            let attributes = try FileManager.default.attributesOfItem(atPath: "\(vRootPath)\(String(p.split(separator: "/").last!))")
+                                            let attributes = try FileManager.default.attributesOfItem(atPath: "\(vRootPath)\(fileName)")
                                             if let fileSize = attributes[.size] as? UInt64 {
                                                 dicV.updateValue(String(fileSize), forKey: "Size")
                                             }
@@ -1029,7 +1032,7 @@ struct StorageSettingsView: View {
                             }
                         }
                     }
-                    videoMetadatas.sort { UInt64($0["Size"] ?? "0")! > UInt64($1["Size"] ?? "0")! }
+                    videoMetadatas.sort { (UInt64($0["Size"] ?? "0") ?? 0) > (UInt64($1["Size"] ?? "0") ?? 0) }
                     
                     isLoading = false
                 }
@@ -1239,38 +1242,23 @@ struct PrivacySettingsView: View {
         @State private var isSetPasswdPresented = false
         @State private var passwdInput = ""
         @State private var gendRecCode = ""
-        @State private var encryptProgress = 0.0
-        @State private var isFinishedEncrypt = false
         var body: some View {
             List {
                 Section {
                     Toggle("文件保险箱", isOn: $isFileLockerEnabled)
                         .onChange(of: isFileLockerEnabled) {
-                            if isFileLockerEnabled && UserDefaults.standard.string(forKey: "FileLockerPassword") == nil {
+                            if isFileLockerEnabled && !AppLock.isEnabled {
                                 isSetPasswdPresented = true
                             } else if !isFileLockerEnabled {
-                                isFileLockerEnabled = false
-                                UserDefaults.standard.removeObject(forKey: "FileLockerPassword")
-                                UserDefaults.standard.removeObject(forKey: "FileLockerRecoverCode")
+                                AppLock.disable()
                             }
                         }
                 }
-                if encryptProgress > 0.0 && !isFinishedEncrypt {
-                    Section {
-                        VStack {
-                            Text("正在加密...")
-                                .bold()
-                            ProgressView(value: encryptProgress)
-                                .tint(Color.blue)
-                                .frame(height: 15)
-                        }
-                    }
-                }
                 Section {
                     Text("""
-                    文件保险箱通过对喵哩喵哩进行加密来保护 App 内的数据。
+                    文件保险箱会在启动喵哩喵哩时要求输入密码。
                     
-                    警告：你将需要密码或恢复密钥才能访问数据。在此设置过程中，会自动生成恢复密钥。如果同时忘记了密码和恢复密钥，数据将会丢失。
+                    注意：它只锁定 App 的访问入口，不会加密已下载的视频、缓存或其它文件。设置过程中会自动生成恢复密钥，请将其保存到安全的位置；如果同时忘记密码和恢复密钥，将无法解锁 App。
                     
                     已\(isFileLockerEnabled ? "启用" : "停用")喵哩喵哩的文件保险箱。\(isFileLockerEnabled ? "\n恢复密钥已设置。" : "")
                     """)
@@ -1278,24 +1266,10 @@ struct PrivacySettingsView: View {
                 }
             }
             .onAppear {
-                if UserDefaults.standard.string(forKey: "FileLockerPassword") != nil {
-                    isFileLockerEnabled = true
-                }
+                isFileLockerEnabled = AppLock.isEnabled
             }
             .sheet(isPresented: $isSetPasswdPresented, onDismiss: {
-                if UserDefaults.standard.string(forKey: "FileLockerPassword") != nil {
-                    encryptProgress += 0.01
-                    isFileLockerEnabled = true
-                    Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { timer in
-                        encryptProgress += Double.random(in: 0.1...0.3)
-                        if encryptProgress >= 1.0 {
-                            isFinishedEncrypt = true
-                            timer.invalidate()
-                        }
-                    }
-                } else {
-                    isFileLockerEnabled = false
-                }
+                isFileLockerEnabled = AppLock.isEnabled
             }, content: {
                 NavigationStack {
                     List {
@@ -1313,12 +1287,12 @@ struct PrivacySettingsView: View {
                                         Text("请将恢复密钥保存到安全的位置")
                                             .font(.system(size: 12))
                                         Button(action: {
-                                            UserDefaults.standard.set(passwdInput, forKey: "FileLockerPassword")
-                                            UserDefaults.standard.set(gendRecCode, forKey: "FileLockerRecoverCode")
+                                            AppLock.setPassword(passwdInput, recoveryCode: gendRecCode)
                                             isSetPasswdPresented = false
                                         }, label: {
                                             Label("完成", systemImage: "checkmark")
                                         })
+                                        .disabled(passwdInput.isEmpty)
                                     }
                                 }
                                 .onAppear {
@@ -1402,9 +1376,9 @@ struct SoftwareUpdateView: View {
                 if isSuccess && respStr.apiFixed().contains("|") {
                     latestVer = String(respStr.apiFixed().split(separator: "|")[0])
                     latestBuild = String(respStr.apiFixed().split(separator: "|")[1])
-                    let nowMajorVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as! String
-                    let nowBuildVer = Bundle.main.infoDictionary?["CFBundleVersion"] as! String
-                    if nowMajorVer != latestVer || Int(nowBuildVer)! < Int(latestBuild)! {
+                    let nowMajorVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
+                    let nowBuildVer = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
+                    if nowMajorVer != latestVer || (Int(nowBuildVer) ?? 0) < (Int(latestBuild) ?? 0) {
                         shouldUpdate = true
                     }
                     requestAPI("/bili/newver/note") { respStr, isSuccess in

@@ -320,7 +320,7 @@ struct LiveDetailView: View {
                                         Spacer()
                                     }
                                     HStack {
-                                        Text("Video.fans.\(Int(String(streamerFansCount).shorter()) ?? 0)")
+                                        Text("Video.fans.\(streamerFansCount)")
                                             .font(.system(size: 11))
                                             .lineLimit(1)
                                             .opacity(0.6)

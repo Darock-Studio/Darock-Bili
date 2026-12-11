@@ -33,7 +33,12 @@ struct ImageViewerView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(action: {
-                        let img = UIImage(data: try! Data(contentsOf: URL(string: url)!))!
+                        guard let imageURL = URL(string: url),
+                              let data = try? Data(contentsOf: imageURL),
+                              let img = UIImage(data: data) else {
+                            tipWithText("保存失败", symbol: "xmark.circle.fill")
+                            return
+                        }
                         UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
                         tipWithText("已保存到相册", symbol: "checkmark.circle.fill")
                     }, label: {

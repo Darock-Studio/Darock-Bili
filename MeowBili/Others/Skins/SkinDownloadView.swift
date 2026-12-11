@@ -46,10 +46,15 @@ struct SkinDownloadView: View {
                     if r.error == nil, let filePath = r.fileURL?.path {
                         debugPrint(filePath)
                         isUnzipping = true
-                        try! SSZipArchive.unzipFile(atPath: filePath, toDestination: filePath.replacingOccurrences(of: "package.zip", with: "") + name, overwrite: true, password: nil)
-                        isUnzipping = false
-                        debugPrint(AppFileManager(path: "skin").GetRoot() ?? [[:]])
-                        dismiss()
+                        do {
+                            try SSZipArchive.unzipFile(atPath: filePath, toDestination: filePath.replacingOccurrences(of: "package.zip", with: "") + name, overwrite: true, password: nil)
+                            isUnzipping = false
+                            dismiss()
+                        } catch {
+                            isUnzipping = false
+                            tipWithText("解压失败", symbol: "xmark.circle.fill")
+                            debugPrint(error.localizedDescription)
+                        }
                     } else {
                         debugPrint(r.error as Any)
                     }

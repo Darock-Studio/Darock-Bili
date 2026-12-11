@@ -135,13 +135,16 @@ struct UserDetailView: View {
                                     ]
                                     AF.request("https://api.bilibili.com/x/relation/modify", method: .post, parameters: ModifyUserRelation(fid: Int64(uid)!, act: isFollowed ? 2 : 1, csrf: biliJct), headers: headers).response { response in
                                         debugPrint(response)
-                                        let json = try! JSON(data: response.data!)
-                                        let code = json["code"].int!
+                                        guard let data = response.data, let json = try? JSON(data: data) else {
+                                            tipWithText("网络错误", symbol: "xmark.circle.fill")
+                                            return
+                                        }
+                                        let code = json["code"].int ?? -1
                                         if code == 0 {
                                             tipWithText(isFollowed ? String(localized: "Account.tips.unfollowed") : String(localized: "Account.tips.followed"), symbol: "checkmark.circle.fill")
                                             isFollowed.toggle()
                                         } else {
-                                            tipWithText(json["message"].string!, symbol: "checkmark.circle.fill")
+                                            tipWithText(json["message"].string ?? "操作失败", symbol: "checkmark.circle.fill")
                                         }
                                     }
                                 }, label: {
@@ -253,13 +256,16 @@ struct UserDetailView: View {
                                 ]
                                 AF.request("https://api.bilibili.com/x/relation/modify", method: .post, parameters: ModifyUserRelation(fid: Int64(uid)!, act: isFollowed ? 2 : 1, csrf: biliJct), headers: headers).response { response in
                                     debugPrint(response)
-                                    let json = try! JSON(data: response.data!)
-                                    let code = json["code"].int!
+                                    guard let data = response.data, let json = try? JSON(data: data) else {
+                                        tipWithText("网络错误", symbol: "xmark.circle.fill")
+                                        return
+                                    }
+                                    let code = json["code"].int ?? -1
                                     if code == 0 {
                                         tipWithText(isFollowed ? String(localized: "Account.tips.unfollowed") : String(localized: "Account.tips.followed"), symbol: "checkmark.circle.fill")
                                         isFollowed.toggle()
                                     } else {
-                                        tipWithText(json["message"].string!, symbol: "xmark.circle.fill")
+                                        tipWithText(json["message"].string ?? "操作失败", symbol: "xmark.circle.fill")
                                     }
                                 }
                             }, label: {
@@ -623,7 +629,7 @@ struct UserDetailView: View {
                             for article in articlesJson {
                                 articles.append(["Title": article.1["title"].string ?? "[加载失败]", "Summary": article.1["summary"].string ?? "[加载失败]", "Type": article.1["categories"][0]["name"].string ?? "[加载失败]", "View": String(article.1["stats"]["view"].int ?? -1), "Like": String(article.1["stats"]["like"].int ?? -1), "Pic": article.1["image_urls"][0].string ?? "E", "CV": String(article.1["id"].int ?? 0)])
                             }
-                            articleTotalPage = Int(respJson["data"]["count"].int ?? 0 / 30) + 1
+                            articleTotalPage = Int((respJson["data"]["count"].int ?? 0) / 30) + 1
                             articalCount = respJson["data"]["count"].int ?? 0
                             if !isArticlesLoaded {
                                 if articles.count == 0 {
@@ -1090,7 +1096,7 @@ struct UserDetailView: View {
                 if let signed {
                     requestJSON("https://api.bilibili.com/x/space/wbi/arc/search?\(signed)", headers: headers) { respJson, isSuccess in
                         if isSuccess {
-                            DispatchQueue(label: "com.darock.DarockBili.Video-Load", qos: .userInitiated).async {
+                            DispatchQueue.main.async {
                                 if !CheckBApiError(from: respJson) { return }
                                 let vlist = respJson["data"]["list"]["vlist"]
                                 for video in vlist {
@@ -1131,7 +1137,7 @@ struct UserDetailView: View {
                 if let signed {
                     requestJSON("https://api.bilibili.com/x/space/wbi/article?\(signed)", headers: headers) { respJson, isSuccess in
                         if isSuccess {
-                            DispatchQueue(label: "com.darock.DarockBili.Article-Load", qos: .userInitiated).async {
+                            DispatchQueue.main.async {
                                 if !CheckBApiError(from: respJson) { return }
                                 let articlesJson = respJson["data"]["articles"]
                                 for article in articlesJson {

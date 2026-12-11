@@ -159,7 +159,8 @@ struct FavoriteDetailView: View {
                 if !CheckBApiError(from: respJson) { return }
                 let datas = respJson["data"]["medias"]
                 for data in datas {
-                    details.append(["Title": data.1["title"].string!, "Pic": data.1["cover"].string!, "UP": data.1["upper"]["name"].string!, "BV": data.1["bvid"].string!, "View": String(data.1["cnt_info"]["play"].int!), "Danmaku": String(data.1["cnt_info"]["danmaku"].int!)])
+                    guard let bvid = data.1["bvid"].string else { continue }
+                    details.append(["Title": data.1["title"].string ?? "[加载失败]", "Pic": data.1["cover"].string ?? "E", "UP": data.1["upper"]["name"].string ?? "[加载失败]", "BV": bvid, "View": String(data.1["cnt_info"]["play"].int ?? -1), "Danmaku": String(data.1["cnt_info"]["danmaku"].int ?? -1)])
                 }
             }
         }

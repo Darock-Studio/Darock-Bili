@@ -287,7 +287,7 @@ struct MainView: View {
                         Spacer()
                         HStack {
                             Spacer()
-                            Text("喵哩喵哩\n调试构建。 Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as! String).xc_verd.\(Text({ () -> String in let df = DateFormatter(); df.dateFormat = "yyMMdd-hhmm"; return df.string(from: Date(timeIntervalSince1970: TimeInterval(CodingTime.getCodingTimestamp()))) }()))")
+                            Text("喵哩喵哩\n调试构建。 Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0").xc_verd.\(Text({ () -> String in let df = DateFormatter(); df.dateFormat = "yyMMdd-hhmm"; return df.string(from: Date(timeIntervalSince1970: TimeInterval(CodingTime.getCodingTimestamp()))) }()))")
                                 .font(.system(size: 7))
                                 .multilineTextAlignment(.trailing)
                             Spacer()
@@ -372,11 +372,10 @@ struct MainView: View {
                                 videos = [[String: String]]()
                             }
                             for videoInfo in datas {
-                                // Bilibili inserts ADVERTISEMENTS here dirtctly. Ads don't have bvid, filter them
-                                if videoInfo.1["bvid"].string ?? "E" != "" {
-                                    videos.append(["Pic": videoInfo.1["pic"].string ?? "E", "Title": videoInfo.1["title"].string ?? "[加载失败]", "BV": videoInfo.1["bvid"].string ?? "E", "UP": videoInfo.1["owner"]["name"].string ?? "[加载失败]", "View": String(videoInfo.1["stat"]["view"].int ?? -1), "Danmaku": String(videoInfo.1["stat"]["danmaku"].int ?? -1)])
-                                    showedAvidList.append(bv2av(bvid: videoInfo.1["bvid"].string ?? "BV1PP41137Px"))
-                                }
+                                // Bilibili inserts ADVERTISEMENTS here directly. Ads don't have bvid, filter them
+                                guard let bvid = videoInfo.1["bvid"].string, !bvid.isEmpty else { continue }
+                                videos.append(["Pic": videoInfo.1["pic"].string ?? "E", "Title": videoInfo.1["title"].string ?? "[加载失败]", "BV": bvid, "UP": videoInfo.1["owner"]["name"].string ?? "[加载失败]", "View": String(videoInfo.1["stat"]["view"].int ?? -1), "Danmaku": String(videoInfo.1["stat"]["danmaku"].int ?? -1)])
+                                showedAvidList.append(bv2av(bvid: bvid))
                             }
                             isLoadingNew = false
                             freshCount++

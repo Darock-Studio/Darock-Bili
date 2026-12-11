@@ -106,14 +106,17 @@ struct FollowListView: View {
                                         ]
                                         AF.request("https://api.bilibili.com/x/relation/modify", method: .post, parameters: ModifyUserRelation(fid: Int64(users[i]["UID"]!)!, act: 2, csrf: biliJct), headers: headers).response { response in
                                             debugPrint(response)
-                                            let json = try! JSON(data: response.data!)
-                                            let code = json["code"].int!
+                                            guard let data = response.data, let json = try? JSON(data: data) else {
+                                                tipWithText("网络错误", symbol: "xmark.circle.fill")
+                                                return
+                                            }
+                                            let code = json["code"].int ?? -1
                                             if code == 0 {
-                                                deletedUserName = users[i]["Name"]!
-                                                deletedUserId = Int64(users[i]["UID"]!)!
+                                                deletedUserName = users[i]["Name"] ?? ""
+                                                deletedUserId = Int64(users[i]["UID"] ?? "") ?? 0
                                                 isDeleteUndoPresented = true
                                             } else {
-                                                tipWithText(json["message"].string!, symbol: "xmark.circle.fill")
+                                                tipWithText(json["message"].string ?? "操作失败", symbol: "xmark.circle.fill")
                                             }
                                         }
                                     }, label: {
@@ -246,8 +249,11 @@ struct FollowListView: View {
             ]
             AF.request("https://api.bilibili.com/x/relation/modify", method: .post, parameters: ModifyUserRelation(fid: deletedUserId, act: 1, csrf: biliJct), headers: headers).response { response in
                 debugPrint(response)
-                let json = try! JSON(data: response.data!)
-                let code = json["code"].int!
+                guard let data = response.data, let json = try? JSON(data: data) else {
+                    tipWithText("网络错误", symbol: "xmark.circle.fill")
+                    return
+                }
+                let code = json["code"].int ?? -1
                 if code == 0 {
                     undoTipText = "已撤销移除关注"
                     isUndoCompletePresented = true
@@ -255,7 +261,7 @@ struct FollowListView: View {
                     users.removeAll()
                     RefreshNew()
                 } else {
-                    tipWithText(json["message"].string!, symbol: "xmark.circle.fill")
+                    tipWithText(json["message"].string ?? "操作失败", symbol: "xmark.circle.fill")
                 }
             }
         }

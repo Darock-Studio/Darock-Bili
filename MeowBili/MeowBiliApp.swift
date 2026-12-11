@@ -148,8 +148,10 @@ struct DarockBiliApp: App {
     @State private var handoffVideoDetails = [String: String]()
     @State private var shouldPushVideoView = false
     // FileLocker
-    @State private var fileLockerPwd = UserDefaults.standard.string(forKey: "FileLockerPassword") ?? ""
-    @State private var fileLockerRecoverCode = UserDefaults.standard.string(forKey: "FileLockerRecoverCode") ?? ""
+    @State private var isFileLockerLocked: Bool = {
+        AppLock.migrateLegacyIfNeeded()
+        return AppLock.isEnabled
+    }()
     @State private var fileLockerRetryCount = 0
     @State private var fileLockerInput = ""
     @State private var recoveryCodeInput = ""
@@ -157,7 +159,7 @@ struct DarockBiliApp: App {
     @State private var urlOpenVideoDetails: [String: String]?
     var body: some SwiftUI.Scene {
         WindowGroup {
-            if fileLockerPwd != "" {
+            if isFileLockerLocked {
                 NavigationStack {
                     List {
                         Section {
@@ -167,12 +169,13 @@ struct DarockBiliApp: App {
                                 .listRowBackground(Color.clear)
                         }
                         Section {
-                            TextField("密码", text: $fileLockerInput) {
-                                if fileLockerInput == fileLockerPwd {
-                                    fileLockerPwd = ""
+                            SecureField("密码", text: $fileLockerInput) {
+                                if AppLock.verifyPassword(fileLockerInput) {
+                                    isFileLockerLocked = false
+                                    fileLockerInput = ""
                                 } else {
                                     fileLockerInput = ""
-                                    fileLockerRetryCount++
+                                    fileLockerRetryCount += 1
                                 }
                             }
                             .submitLabel(.continue)
@@ -180,11 +183,12 @@ struct DarockBiliApp: App {
                         if fileLockerRetryCount >= 3 {
                             Section {
                                 TextField("使用恢复密钥", text: $recoveryCodeInput) {
-                                    if recoveryCodeInput == fileLockerRecoverCode {
-                                        fileLockerPwd = ""
+                                    if AppLock.verifyRecoveryCode(recoveryCodeInput) {
+                                        isFileLockerLocked = false
+                                        recoveryCodeInput = ""
                                     } else {
                                         recoveryCodeInput = ""
-                                        fileLockerRetryCount++
+                                        fileLockerRetryCount += 1
                                     }
                                 }
                                 .submitLabel(.continue)
@@ -322,16 +326,21 @@ struct DarockBiliApp: App {
                     let dec = url.absoluteString.urlDecoded()
                     let spd = dec.split(separator: "/").dropFirst()
                     debugPrint(spd)
+                    guard spd.count >= 2 else { return }
                     switch spd[1] {
                     case "withvideodetail":
-                        let kvs = dec.split(separator: "/", maxSplits: 2)[2].split(separator: "&") // e.g.: ["BV=xxx", "Title=xxx"]
+                        let pathComponents = dec.split(separator: "/", maxSplits: 2)
+                        guard pathComponents.count >= 3 else { return }
+                        let kvs = pathComponents[2].split(separator: "&") // e.g.: ["BV=xxx", "Title=xxx"]
                         var details = [String: String]()
                         for kv in kvs {
-                            let kav = kv.split(separator: "=")
+                            let kav = kv.split(separator: "=", maxSplits: 1)
+                            guard kav.count == 2 else { continue }
                             details.updateValue(String(kav[1]), forKey: String(kav[0]))
                         }
                         urlOpenVideoDetails = details
                     case "openbvid":
+                        guard spd.count >= 3 else { return }
                         let bvid = spd[2]
                         urlOpenVideoDetails = ["Pic": "", "Title": "Loading...", "BV": String(bvid), "UP": "Loading...", "View": "1", "Danmaku": "1"]
                     default:

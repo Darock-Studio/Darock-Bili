@@ -62,15 +62,15 @@ struct AboutApp: View {
                 .bold()
                 .font(.title2)
             Group {
-                if try! String(contentsOf: Bundle.main.url(forResource: "SemanticVersion", withExtension: "drkdatas")!).split(separator: "\n")[0] != "Unknown" {
-                    Text("\(String(try! String(contentsOf: Bundle.main.url(forResource: "SemanticVersion", withExtension: "drkdatas")!).split(separator: "\n")[0]))(\(Bundle.main.infoDictionary?["CFBundleVersion"] as! String))")
+                if appSemanticVersion != "Unknown" {
+                    Text("\(appSemanticVersion)(\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"))")
                         .font(.system(size: 18))
                 } else {
-                    Text("v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as! String) Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as! String)")
+                    Text("v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0") Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0")")
                         .font(.system(size: 18))
                 }
                 if !debugBuild {
-                    Text("\(String(try! String(contentsOf: Bundle.main.url(forResource: "CurrentChannel", withExtension: "drkdatac")!).split(separator: "\n")[0])) 通道")
+                    Text("\(appCurrentChannel) 通道")
                         .font(.system(size: 18))
                 } else {
                     Text("调试构建")
@@ -201,13 +201,13 @@ struct AboutApp: View {
                 .bold()
                 .font(.title3)
             Group {
-                if try! String(contentsOf: Bundle.main.url(forResource: "SemanticVersion", withExtension: "drkdatas")!).split(separator: "\n")[0] != "Unknown" {
-                    Text("\(String(try! String(contentsOf: Bundle.main.url(forResource: "SemanticVersion", withExtension: "drkdatas")!).split(separator: "\n")[0]))(\(Bundle.main.infoDictionary?["CFBundleVersion"] as! String))")
+                if appSemanticVersion != "Unknown" {
+                    Text("\(appSemanticVersion)(\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"))")
                 } else {
-                    Text("v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as! String) Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as! String)")
+                    Text("v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0") Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0")")
                 }
                 if !debugBuild {
-                    Text("\(String(try! String(contentsOf: Bundle.main.url(forResource: "CurrentChannel", withExtension: "drkdatac")!).split(separator: "\n")[0])) 通道")
+                    Text("\(appCurrentChannel) 通道")
                 } else {
                     Text("调试构建")
                 }

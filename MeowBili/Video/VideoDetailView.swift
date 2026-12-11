@@ -158,10 +158,8 @@ struct VideoDetailView: View {
                 if isSuccess {
                     let datas = respJson["data"]
                     for data in datas {
-                        if data.1["bvid"].string == nil {
-                            return
-                        }
-                        goodVideos.append(["Pic": data.1["pic"].string ?? "E", "Title": data.1["title"].string ?? "[加载失败]", "BV": data.1["bvid"].string!, "UP": data.1["owner"]["name"].string ?? "[加载失败]", "View": String(data.1["stat"]["view"].int ?? -1), "Danmaku": String(data.1["stat"]["danmaku"].int ?? -1)])
+                        guard let bvid = data.1["bvid"].string, !bvid.isEmpty else { continue }
+                        goodVideos.append(["Pic": data.1["pic"].string ?? "E", "Title": data.1["title"].string ?? "[加载失败]", "BV": bvid, "UP": data.1["owner"]["name"].string ?? "[加载失败]", "View": String(data.1["stat"]["view"].int ?? -1), "Danmaku": String(data.1["stat"]["danmaku"].int ?? -1)])
                     }
                 }
             }
@@ -188,7 +186,8 @@ struct VideoDetailView: View {
                         honors.append("")
                     }
                     for honor in respJson["data"]["honor_reply"]["honor"] {
-                        let typeIndex = honor.1["type"].int! - 1
+                        guard let typeInt = honor.1["type"].int, typeInt > 0 else { continue }
+                        let typeIndex = typeInt - 1
                         if typeIndex <= honors.endIndex && typeIndex >= 0 {
                             honors[typeIndex] = honor.1["desc"].string ?? "[加载失败]"
                         }
@@ -218,7 +217,9 @@ struct VideoDetailView: View {
                                         if isSuccess {
                                             let subTitles = respJson["body"]
                                             for subTitle in subTitles {
-                                                self.subTitles.append(["Start": String(subTitle.1["from"].double!), "End": String(subTitle.1["to"].double!), "Content": subTitle.1["content"].string!])
+                                                if let from = subTitle.1["from"].double, let to = subTitle.1["to"].double, let content = subTitle.1["content"].string {
+                                                    self.subTitles.append(["Start": String(from), "End": String(to), "Content": content])
+                                                }
                                             }
                                         }
                                     }
@@ -238,8 +239,10 @@ struct VideoDetailView: View {
                 }
             }
             
-            if videoDetails["Title"]!.contains("<em class=\"keyword\">") {
-                videoDetails["Title"] = "\(String(videoDetails["Title"]!.hasPrefix("<em class=\"keyword\">") ? "" : (videoDetails["Title"]!.split(separator: "<em class=\"keyword\">")[0])))\(String(videoDetails["Title"]!.split(separator: "<em class=\"keyword\">")[videoDetails["Title"]!.hasPrefix("<em class=\"keyword\">") ? 0 : 1].split(separator: "</em>")[0]))\(String(videoDetails["Title"]!.hasSuffix("</em>") ? "" : videoDetails["Title"]!.split(separator: "</em>")[1]))"
+            if let title = videoDetails["Title"], title.contains("<em class=\"keyword\">") {
+                videoDetails["Title"] = title
+                    .replacingOccurrences(of: "<em class=\"keyword\">", with: "")
+                    .replacingOccurrences(of: "</em>", with: "")
             }
             
             #if !os(watchOS)
@@ -621,12 +624,14 @@ struct VideoDetailView: View {
                                                             "cookie": "SESSDATA=\(sessdata)",
                                                             "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                                                         ]
-                                                        let cid = videoPages[i]["CID"]!
-                                                        videoCID = Int64(cid)!
-                                                        requestJSON("https://api.bilibili.com/x/player/playurl?bvid=\(videoDetails["BV"]!)&cid=\(cid)&qn=\(sessdata == "" ? 64 : 80)", headers: headers) { respJson, isSuccess in
+                                                        guard let cidString = videoPages[i]["CID"], let cidValue = Int64(cidString) else { return }
+                                                        videoCID = cidValue
+                                                        requestJSON("https://api.bilibili.com/x/player/playurl?bvid=\(videoDetails["BV"]!)&cid=\(cidString)&qn=\(sessdata == "" ? 64 : 80)", headers: headers) { respJson, isSuccess in
                                                             if isSuccess {
                                                                 if !CheckBApiError(from: respJson) { return }
-                                                                videoLink = respJson["data"]["durl"][0]["url"].string!.replacingOccurrences(of: "\\u0026", with: "&")
+                                                                if let playURL = respJson["data"]["durl"][0]["url"].string {
+                                                                    videoLink = playURL.replacingOccurrences(of: "\\u0026", with: "&")
+                                                                }
                                                                 videoBvid = videoDetails["BV"]!
                                                                 playingPageIndex = i
                                                             }
@@ -1100,11 +1105,13 @@ struct VideoDetailView: View {
             requestJSON("https://api.bilibili.com/x/web-interface/view?bvid=\(videoDetails["BV"]!)", headers: headers) { respJson, isSuccess in
                 if isSuccess {
                     if !CheckBApiError(from: respJson) { return }
-                    let cid = respJson["data"]["pages"][0]["cid"].int64!
+                    guard let cid = respJson["data"]["pages"][0]["cid"].int64 else { return }
                     requestJSON("https://api.bilibili.com/x/player/playurl?bvid=\(videoDetails["BV"]!)&cid=\(cid)&qn=\(sessdata == "" ? 64 : 80)", headers: headers) { respJson, isSuccess in
                         if isSuccess {
                             if !CheckBApiError(from: respJson) { return }
-                            videoLink = respJson["data"]["durl"][0]["url"].string!.replacingOccurrences(of: "\\u0026", with: "&")
+                            if let playURL = respJson["data"]["durl"][0]["url"].string {
+                                videoLink = playURL.replacingOccurrences(of: "\\u0026", with: "&")
+                            }
                             videoCID = cid
                             videoBvid = videoDetails["BV"]!
                             #if !os(watchOS)
@@ -1164,7 +1171,11 @@ struct VideoDetailView: View {
                                 AF.request("https://api.bilibili.com/x/v3/fav/resource/deal", method: .post, parameters: ["rid": avid, "type": 2, "\(isFavoriteTargetIn[i] ? "del" : "add")_media_ids": Int64(favoriteFolderList[i]["ID"]!)!, "csrf": biliJct], headers: headers).response { response in
                                     debugPrint(response)
                                     if let rpd = response.data {
-                                        if !CheckBApiError(from: try! JSON(data: rpd)) {
+                                        guard let parsedJson = try? JSON(data: rpd) else {
+                                            isItemLoading[i] = false
+                                            return
+                                        }
+                                        if !CheckBApiError(from: parsedJson) {
                                             isItemLoading[i] = false
                                             return
                                         }
@@ -1290,12 +1301,14 @@ struct VideoDetailView: View {
                                 requestJSON("https://api.bilibili.com/x/web-interface/view?bvid=\(videoDetails["BV"]!)", headers: headers) { respJson, isSuccess in
                                     if isSuccess {
                                         if !CheckBApiError(from: respJson) { return }
-                                        let cid = respJson["data"]["pages"][i]["cid"].int64!
+                                        guard let cid = respJson["data"]["pages"][i]["cid"].int64 else { return }
                                         videoCID = cid
                                         requestJSON("https://api.bilibili.com/x/player/playurl?bvid=\(videoDetails["BV"]!)&cid=\(cid)&qn=\(sessdata == "" ? 64 : 80)", headers: headers) { respJson, isSuccess in
                                             if isSuccess {
                                                 if !CheckBApiError(from: respJson) { return }
-                                                VideoDownloadView.downloadLink = respJson["data"]["durl"][0]["url"].string!.replacingOccurrences(of: "\\u0026", with: "&")
+                                                if let playURL = respJson["data"]["durl"][0]["url"].string {
+                                                    VideoDownloadView.downloadLink = playURL.replacingOccurrences(of: "\\u0026", with: "&")
+                                                }
                                                 VideoDownloadView.downloadCID = videoCID
                                                 isDownloadPresented = true
                                             }
@@ -1326,11 +1339,13 @@ struct VideoDetailView: View {
                 requestJSON("https://api.bilibili.com/x/web-interface/view?bvid=\(videoDetails["BV"]!)", headers: headers) { respJson, isSuccess in
                     if isSuccess {
                         if !CheckBApiError(from: respJson) { return }
-                        let cid = respJson["data"]["pages"][pageIndex ?? 0]["cid"].int64!
+                        guard let cid = respJson["data"]["pages"][pageIndex ?? 0]["cid"].int64 else { return }
                         requestJSON("https://api.bilibili.com/x/player/playurl?bvid=\(videoDetails["BV"]!)&cid=\(cid)&qn=\(sessdata == "" ? 64 : 80)", headers: headers) { respJson, isSuccess in
                             if isSuccess {
                                 if !CheckBApiError(from: respJson) { return }
-                                videoLink = respJson["data"]["durl"][0]["url"].string!.replacingOccurrences(of: "\\u0026", with: "&")
+                                if let playURL = respJson["data"]["durl"][0]["url"].string {
+                                    videoLink = playURL.replacingOccurrences(of: "\\u0026", with: "&")
+                                }
                                 videoCID = cid
                                 videoBvid = videoDetails["BV"]!
                                 isVideoPlayerPresented = true

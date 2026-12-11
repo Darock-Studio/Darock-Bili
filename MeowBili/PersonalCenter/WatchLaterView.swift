@@ -96,7 +96,8 @@ struct WatchLaterView: View {
                     if !CheckBApiError(from: respJson) { return }
                     let datas = respJson["data"]["list"]
                     for data in datas {
-                        laters.append(["Title": data.1["title"].string!, "Pic": data.1["pic"].string!, "UP": data.1["owner"]["name"].string!, "View": String(data.1["stat"]["view"].int!), "Danmaku": String(data.1["stat"]["danmaku"].int!), "BV": data.1["bvid"].string!])
+                        guard let bvid = data.1["bvid"].string else { continue }
+                        laters.append(["Title": data.1["title"].string ?? "[加载失败]", "Pic": data.1["pic"].string ?? "E", "UP": data.1["owner"]["name"].string ?? "[加载失败]", "View": String(data.1["stat"]["view"].int ?? -1), "Danmaku": String(data.1["stat"]["danmaku"].int ?? -1), "BV": bvid])
                     }
                 }
             }

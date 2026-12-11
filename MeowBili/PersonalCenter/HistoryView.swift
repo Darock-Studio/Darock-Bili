@@ -41,31 +41,36 @@ struct HistoryView: View {
             Group {
                 if histories.count != 0 {
                     ForEach(0...histories.count - 1, id: \.self) { i in
-                        if searchInput.isEmpty || (((histories[i] as! [String: Any])["Title"] as? String) ?? "").contains(searchInput) {
-                            if (histories[i] as! [String: Any])["Type"]! as! String == "archive" {
-                                VideoCard(histories[i] as! [String: String])
+                        if let historyDict = histories[i] as? [String: Any],
+                           searchInput.isEmpty || (((historyDict["Title"] as? String) ?? "").contains(searchInput)) {
+                            if historyDict["Type"] as? String == "archive",
+                               let videoDetail = historyDict as? [String: String] {
+                                VideoCard(videoDetail)
                                     .swipeActions {
                                         Button(role: .destructive, action: {
                                             let headers: HTTPHeaders = [
                                                 "cookie": "SESSDATA=\(sessdata);",
                                                 "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                                             ]
-                                            AF.request("https://api.bilibili.com/x/v2/history/delete?kid=archive_\(bv2av(bvid: (histories[i] as! [String: String])["BV"]!))&csrf=\(biliJct)", method: .post, headers: headers).response { response in
-                                                debugPrint(response)
+                                            if let bvid = videoDetail["BV"] {
+                                                AF.request("https://api.bilibili.com/x/v2/history/delete?kid=archive_\(bv2av(bvid: bvid))&csrf=\(biliJct)", method: .post, headers: headers).response { response in
+                                                    debugPrint(response)
+                                                }
                                             }
                                         }, label: {
                                             Image(systemName: "xmark.bin.fill")
                                         })
                                     }
-                            } else if (histories[i] as! [String: Any])["Type"]! as! String == "pgc" {
-                                BangumiCard((histories[i] as! [String: Any])["Data"] as! BangumiData)
+                            } else if historyDict["Type"] as? String == "pgc",
+                                      let bangumiData = historyDict["Data"] as? BangumiData {
+                                BangumiCard(bangumiData)
                                     .swipeActions {
                                         Button(role: .destructive, action: {
                                             let headers: HTTPHeaders = [
                                                 "cookie": "SESSDATA=\(sessdata);",
                                                 "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                                             ]
-                                            AF.request("https://api.bilibili.com/x/v2/history/delete?kid=pgc_\(((histories[i] as! [String: Any])["Data"] as! BangumiData).seasonId)&csrf=\(biliJct)", method: .post, headers: headers).response { response in
+                                            AF.request("https://api.bilibili.com/x/v2/history/delete?kid=pgc_\(bangumiData.seasonId)&csrf=\(biliJct)", method: .post, headers: headers).response { response in
                                                 debugPrint(response)
                                             }
                                         }, label: {
@@ -95,13 +100,13 @@ struct HistoryView: View {
                 for item in items {
                     item.loadDataRepresentation(forTypeIdentifier: UTType.data.identifier) { (data, _) in
                         if let data = data, let dict = try? NSKeyedUnarchiver.unarchiveTopLevelObjectWithData(data) as? [String: String] {
-                            if dict["BV"] != nil {
+                            if let bvid = dict["BV"] {
                                 histories.insert(dict, at: 0)
                                 let headers: HTTPHeaders = [
                                     "cookie": "SESSDATA=\(sessdata)",
                                     "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                                 ]
-                                AF.request("https://api.bilibili.com/x/click-interface/web/heartbeat", method: .post, parameters: ["bvid": dict["BV"]!, "mid": dedeUserID, "type": 3, "dt": 2, "play_type": 2, "csrf": biliJct], headers: headers).response { _ in }
+                                AF.request("https://api.bilibili.com/x/click-interface/web/heartbeat", method: .post, parameters: ["bvid": bvid, "mid": dedeUserID, "type": 3, "dt": 2, "play_type": 2, "csrf": biliJct], headers: headers).response { _ in }
                             }
                         }
                     }
@@ -132,7 +137,8 @@ struct HistoryView: View {
                         for data in datas {
                             let type = data.1["business"].string ?? "archive"
                             if type == "archive" {
-                                histories.append(["Type": type, "Pic": data.1["pic"].string!, "Title": data.1["title"].string!, "UP": data.1["owner"]["name"].string!, "Device": String(data.1["device"].int!), "BV": data.1["bvid"].string!, "View": String(data.1["stat"]["view"].int!), "Danmaku": String(data.1["stat"]["danmaku"].int!), "ViewTime": String(data.1["view_at"].int64 ?? 0)])
+                                guard let bvid = data.1["bvid"].string else { continue }
+                                histories.append(["Type": type, "Pic": data.1["pic"].string ?? "E", "Title": data.1["title"].string ?? "[加载失败]", "UP": data.1["owner"]["name"].string ?? "[加载失败]", "Device": String(data.1["device"].int ?? 0), "BV": bvid, "View": String(data.1["stat"]["view"].int ?? -1), "Danmaku": String(data.1["stat"]["danmaku"].int ?? -1), "ViewTime": String(data.1["view_at"].int64 ?? 0)])
                             } else if type == "pgc" {
                                 histories.append(["Type": type, "Data": BangumiData(mediaId: data.1["bangumi"]["ep_id"].int64 ?? 0, seasonId: data.1["bangumi"]["season"]["season_id"].int64 ?? 0, title: data.1["bangumi"]["long_title"].string ?? "[加载失败]", originalTitle: data.1["bangumi"]["season"]["title"].string ?? "[加载失败]", cover: data.1["bangumi"]["cover"].string ?? "E"), "ViewTime": String(data.1["view_at"].int64 ?? 0)])
                             }
@@ -238,15 +244,20 @@ struct HistoryView: View {
                                             "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                                         ]
                                         for history in histories {
-                                            let vt = Int64((history as! [String: Any])["ViewTime"]! as! String)!
+                                            guard let historyDict = history as? [String: Any],
+                                                  let viewTimeString = historyDict["ViewTime"] as? String,
+                                                  let vt = Int64(viewTimeString) else { continue }
                                             let ct = Int64(Date.now.timeStamp)
                                             if ct - vt < clearSec {
-                                                if (history as! [String: Any])["Type"]! as! String == "archive" {
-                                                    AF.request("https://api.bilibili.com/x/v2/history/delete?kid=archive_\(bv2av(bvid: (history as! [String: String])["BV"]!))&csrf=\(biliJct)", method: .post, headers: headers).response { response in
+                                                if historyDict["Type"] as? String == "archive",
+                                                   let videoDetail = historyDict as? [String: String],
+                                                   let bvid = videoDetail["BV"] {
+                                                    AF.request("https://api.bilibili.com/x/v2/history/delete?kid=archive_\(bv2av(bvid: bvid))&csrf=\(biliJct)", method: .post, headers: headers).response { response in
                                                         debugPrint(response)
                                                     }
-                                                } else if (history as! [String: Any])["Type"]! as! String == "pgc" {
-                                                    AF.request("https://api.bilibili.com/x/v2/history/delete?kid=pgc_\(((history as! [String: Any])["Data"] as! BangumiData).seasonId)&csrf=\(biliJct)", method: .post, headers: headers).response { response in
+                                                } else if historyDict["Type"] as? String == "pgc",
+                                                          let bangumiData = historyDict["Data"] as? BangumiData {
+                                                    AF.request("https://api.bilibili.com/x/v2/history/delete?kid=pgc_\(bangumiData.seasonId)&csrf=\(biliJct)", method: .post, headers: headers).response { response in
                                                         debugPrint(response)
                                                     }
                                                 }

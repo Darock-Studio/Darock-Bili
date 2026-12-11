@@ -50,7 +50,8 @@ struct DynamicSendView: View {
                         } onCompletion: { suggestion in
                             dynamicText = suggestion.title
                             await suggestion.content(forType: JournalingSuggestion.Photo.self).forEach { photo in
-                                convertedImages.append(UIImage(data: try! Data(contentsOf: photo.photo))!)
+                                guard let data = try? Data(contentsOf: photo.photo), let image = UIImage(data: data) else { return }
+                                convertedImages.append(image)
                             }
                         }
                     }

@@ -274,6 +274,7 @@ func bv2av(bvid: String) -> UInt64 {
     } else {
         fixedBvid = "BV" + bvid
     }
+    guard fixedBvid.utf8.count >= 12 else { return 0 }
     var bvidArray = Array(fixedBvid.utf8)
     
     bvidArray.swapAt(3, 9)
@@ -660,4 +661,94 @@ extension String? {
     static postfix func / (lhs: String?) -> String {
         lhs ?? "[加载失败]"
     }
+}
+
+// MARK: - App Lock
+
+/// Stores only salted hashes of the app lock password / recovery code.
+/// The legacy plaintext keys are migrated and removed.
+enum AppLock {
+    private static let passwordHashKey = "FileLockerPasswordHash"
+    private static let saltKey = "FileLockerSalt"
+    private static let recoveryCodeHashKey = "FileLockerRecoverCodeHash"
+
+    static var isEnabled: Bool {
+        UserDefaults.standard.string(forKey: passwordHashKey) != nil
+    }
+
+    static func setPassword(_ password: String, recoveryCode: String) {
+        let salt = UUID().uuidString
+        UserDefaults.standard.set(salt, forKey: saltKey)
+        UserDefaults.standard.set(hash(password + salt), forKey: passwordHashKey)
+        UserDefaults.standard.set(hash(recoveryCode + salt), forKey: recoveryCodeHashKey)
+        UserDefaults.standard.removeObject(forKey: "FileLockerPassword")
+        UserDefaults.standard.removeObject(forKey: "FileLockerRecoverCode")
+    }
+
+    static func verifyPassword(_ password: String) -> Bool {
+        guard let salt = UserDefaults.standard.string(forKey: saltKey),
+              let storedHash = UserDefaults.standard.string(forKey: passwordHashKey) else { return false }
+        return hash(password + salt) == storedHash
+    }
+
+    static func verifyRecoveryCode(_ code: String) -> Bool {
+        guard let salt = UserDefaults.standard.string(forKey: saltKey),
+              let storedHash = UserDefaults.standard.string(forKey: recoveryCodeHashKey) else { return false }
+        return hash(code + salt) == storedHash
+    }
+
+    static func migrateLegacyIfNeeded() {
+        let defaults = UserDefaults.standard
+        guard let legacyPassword = defaults.string(forKey: "FileLockerPassword") else { return }
+        if defaults.string(forKey: passwordHashKey) == nil {
+            setPassword(legacyPassword, recoveryCode: defaults.string(forKey: "FileLockerRecoverCode") ?? "")
+        } else {
+            defaults.removeObject(forKey: "FileLockerPassword")
+            defaults.removeObject(forKey: "FileLockerRecoverCode")
+        }
+    }
+
+    static func disable() {
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: passwordHashKey)
+        defaults.removeObject(forKey: saltKey)
+        defaults.removeObject(forKey: recoveryCodeHashKey)
+        defaults.removeObject(forKey: "FileLockerPassword")
+        defaults.removeObject(forKey: "FileLockerRecoverCode")
+    }
+
+    private static func hash(_ value: String) -> String {
+        SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// Removes the given account from the saved account lists (all four arrays stay index-aligned).
+func removeCurrentAccountFromSavedList(_ uid: String) {
+    guard !uid.isEmpty,
+          let idList = UserDefaults.standard.array(forKey: "userList1") as? [String],
+          let index = idList.firstIndex(of: uid) else { return }
+    for key in ["userList1", "userList2", "userList3", "userList4"] {
+        if var list = UserDefaults.standard.array(forKey: key) as? [String], index < list.count {
+            list.remove(at: index)
+            UserDefaults.standard.set(list, forKey: key)
+        }
+    }
+}
+
+var appSemanticVersion: String {
+    guard let url = Bundle.main.url(forResource: "SemanticVersion", withExtension: "drkdatas"),
+          let content = try? String(contentsOf: url),
+          let firstLine = content.split(separator: "\n").first else {
+        return "Unknown"
+    }
+    return String(firstLine)
+}
+
+var appCurrentChannel: String {
+    guard let url = Bundle.main.url(forResource: "CurrentChannel", withExtension: "drkdatac"),
+          let content = try? String(contentsOf: url),
+          let firstLine = content.split(separator: "\n").first else {
+        return "Unknown"
+    }
+    return String(firstLine)
 }

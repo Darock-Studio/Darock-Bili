@@ -48,19 +48,29 @@ struct SwitchAccountView: View {
                 Section(content: {
                     ForEach(0..<userList1.count, id: \.self) { user in
                         Button(action: {
-                            dedeUserID = userList1[user] as! String
-                            dedeUserID__ckMd5 = userList2[user] as! String
-                            sessdata = userList3[user] as! String
-                            biliJct = userList4[user] as! String
+                            if let id = userList1[user] as? String { dedeUserID = id }
+                            if let md5 = userList2[user] as? String { dedeUserID__ckMd5 = md5 }
+                            if let sess = userList3[user] as? String { sessdata = sess }
+                            if let jct = userList4[user] as? String { biliJct = jct }
                         }, label: {
-                            Text(userList1[user] as! String)
+                            Text((userList1[user] as? String) ?? "")
                         })
                     }
                     .onDelete(perform: { user in
+                        guard user.allSatisfy({ $0 < userList1.count && $0 < userList2.count && $0 < userList3.count && $0 < userList4.count }) else { return }
+                        let deletingCurrentAccount = user.contains { index in
+                            (userList1[index] as? String) == dedeUserID
+                        }
                         userList1.remove(atOffsets: user)
                         userList2.remove(atOffsets: user)
                         userList3.remove(atOffsets: user)
                         userList4.remove(atOffsets: user)
+                        if deletingCurrentAccount {
+                            dedeUserID = ""
+                            dedeUserID__ckMd5 = ""
+                            sessdata = ""
+                            biliJct = ""
+                        }
                         UserDefaults.standard.set(userList1, forKey: "userList1")
                         UserDefaults.standard.set(userList2, forKey: "userList2")
                         UserDefaults.standard.set(userList3, forKey: "userList3")

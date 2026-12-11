@@ -19,6 +19,7 @@
 import SwiftUI
 import Dynamic
 import Alamofire
+import SwiftyJSON
 import DarockFoundation
 
 struct VideoDownloadView: View {
@@ -72,7 +73,12 @@ struct VideoDownloadView: View {
                 "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
             ]
             AF.request("https://api.bilibili.com/x/web-interface/view?bvid=\(bvid)").response { response in
-                let cid = Int64((String(data: response.data!, encoding: .utf8)?.components(separatedBy: "\"pages\":[{\"cid\":")[1].components(separatedBy: ",")[0])!)!
+                guard let viewJson = response.data.flatMap({ try? JSON(data: $0) }),
+                      let cid = viewJson["data"]["pages"][0]["cid"].int64 else {
+                    isLoading = false
+                    tipWithText("获取视频信息失败", symbol: "xmark.circle.fill")
+                    return
+                }
                 AF.request("https://api.bilibili.com/x/player/playurl?platform=html5&bvid=\(bvid)&cid=\(cid)", headers: headers).response { response in
                     let headers: HTTPHeaders = [
                         "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.9",
@@ -94,11 +100,21 @@ struct VideoDownloadView: View {
                         
                         return (fileURL, [.removePreviousFile, .createIntermediateDirectories])
                     }
+                    let playURL: String
+                    if let presetLink = VideoDownloadView.downloadLink {
+                        playURL = presetLink
+                    } else if let playJson = response.data.flatMap({ try? JSON(data: $0) }),
+                              let parsedURL = playJson["data"]["durl"][0]["url"].string {
+                        playURL = parsedURL
+                    } else {
+                        tipWithText("获取播放地址失败", symbol: "xmark.circle.fill")
+                        return
+                    }
                     isLoading = false
                     downloadingProgressDataList.append((.init(), false))
                     let currentDownloadingIndex = downloadingProgressDataList.count - 1
                     videoDownloadRequests.append(
-                        AF.download((VideoDownloadView.downloadLink ?? (String(data: response.data!, encoding: .utf8)?.components(separatedBy: ",\"url\":\"")[1].components(separatedBy: "\",")[0])!.replacingOccurrences(of: "\\u0026", with: "&")), headers: headers, to: destination)
+                        AF.download(playURL, headers: headers, to: destination)
                             .downloadProgress { p in
                                 downloadingProgressDataList[currentDownloadingIndex].pts.send(.init(data: .init(progress: p.fractionCompleted, currentSize: p.completedUnitCount, totalSize: p.totalUnitCount), videoDetails: videoDetails))
                             }

@@ -97,40 +97,44 @@ struct LoginView: View {
                 ]
                 requestJSON("https://passport.bilibili.com/x/passport-login/web/qrcode/generate", headers: headers) { respJson, isSuccess in
                     if isSuccess {
-                        let qrUrl = respJson["data"]["url"].string!.replacingOccurrences(of: "\\u0026", with: "&")
-                        debugPrint(qrUrl)
+                        guard let rawUrl = respJson["data"]["url"].string,
+                              let rawQrKey = respJson["data"]["qrcode_key"].string else { return }
+                        let qrUrl = rawUrl.replacingOccurrences(of: "\\u0026", with: "&")
                         if let image = EFQRCode.generate(for: qrUrl) {
                             qrImage = image
                         }
-                        qrKey = respJson["data"]["qrcode_key"].string!
+                        qrKey = rawQrKey
                         Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { timer in
                             qrTimer = timer
                             AF.request("https://passport.bilibili.com/x/passport-login/web/qrcode/poll?qrcode_key=\(qrKey)", headers: headers).response { response in
-                                if let data = response.data,
-                                   let respJson = try? JSON(data: data) {
-                                    if respJson["data"]["code"].int == 86090 {
-                                        isScanned = true
-                                    } else if respJson["data"]["code"].int == 0 {
-                                        timer.invalidate()
-                                        let setCookie = response.response!.headers.value(for: "Set-Cookie")!
-                                        let separatedCookies = setCookie.split(separator: ", ")
-                                            .compactMap { $0.split(separator: ";").first }
-                                        dedeUserID = String(separatedCookies.first { $0.hasPrefix("DedeUserID") }!.dropFirst("DedeUserID=".count))
-                                        dedeUserID__ckMd5 = String(separatedCookies.first { $0.hasPrefix("DedeUserID__ckMd5") }!.dropFirst("DedeUserID__ckMd5=".count))
-                                        sessdata = String(separatedCookies.first { $0.hasPrefix("SESSDATA") }!.dropFirst("SESSDATA=".count))
-                                        biliJct = String(separatedCookies.first { $0.hasPrefix("bili_jct") }!.dropFirst("bili_jct=".count))
-                                        userList1.append(dedeUserID)
-                                        userList2.append(dedeUserID__ckMd5)
-                                        userList3.append(sessdata)
-                                        userList4.append(biliJct)
-                                        UserDefaults.standard.set(userList1, forKey: "userList1")
-                                        UserDefaults.standard.set(userList2, forKey: "userList2")
-                                        UserDefaults.standard.set(userList3, forKey: "userList3")
-                                        UserDefaults.standard.set(userList4, forKey: "userList4")
-                                        updateBiliTicket(csrf: biliJct)
-                                        dismiss()
-                                    }
-                                }
+                        if let data = response.data, let respJson = try? JSON(data: data) {
+                            if respJson["data"]["code"].int == 86090 {
+                                isScanned = true
+                            } else if respJson["data"]["code"].int == 0 {
+                                timer.invalidate()
+                                guard let setCookie = response.response?.headers.value(for: "Set-Cookie") else { return }
+                                let separatedCookies = setCookie.split(separator: ", ")
+                                    .compactMap { $0.split(separator: ";").first }
+                                guard let duid = separatedCookies.first(where: { $0.hasPrefix("DedeUserID=") }),
+                                      let duidMd5 = separatedCookies.first(where: { $0.hasPrefix("DedeUserID__ckMd5=") }),
+                                      let sess = separatedCookies.first(where: { $0.hasPrefix("SESSDATA=") }),
+                                      let jct = separatedCookies.first(where: { $0.hasPrefix("bili_jct=") }) else { return }
+                                dedeUserID = String(duid.dropFirst("DedeUserID=".count))
+                                dedeUserID__ckMd5 = String(duidMd5.dropFirst("DedeUserID__ckMd5=".count))
+                                sessdata = String(sess.dropFirst("SESSDATA=".count))
+                                biliJct = String(jct.dropFirst("bili_jct=".count))
+                                userList1.append(dedeUserID)
+                                userList2.append(dedeUserID__ckMd5)
+                                userList3.append(sessdata)
+                                userList4.append(biliJct)
+                                UserDefaults.standard.set(userList1, forKey: "userList1")
+                                UserDefaults.standard.set(userList2, forKey: "userList2")
+                                UserDefaults.standard.set(userList3, forKey: "userList3")
+                                UserDefaults.standard.set(userList4, forKey: "userList4")
+                                updateBiliTicket(csrf: biliJct)
+                                dismiss()
+                            }
+                        }
                             }
                         }
                     }
@@ -373,7 +377,7 @@ struct LoginView: View {
                                                 "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
                                                 "Cookie": "buvid_fp=e651c1a382430ea93631e09474e0b395; buvid3=\(UuidInfoc.gen()); buvid4=buvid4-failed-1"
                                             ]
-                                            AF.request("https://passport.bilibili.com/x/passport-login/web/sms/send", method: .post, parameters: BiliSmsCodePost(cid: Int(displayCC)!, tel: Int(accountInput)!, token: loginToken, challenge: challenge, validate: validate, seccode: seccode), headers: headers).response { response in
+                                            AF.request("https://passport.bilibili.com/x/passport-login/web/sms/send", method: .post, parameters: BiliSmsCodePost(cid: Int(displayCC) ?? 86, tel: Int(accountInput) ?? 0, token: loginToken, challenge: challenge, validate: validate, seccode: seccode), headers: headers).response { response in
                                                 debugPrint(response)
                                                 if let _data = response.data,
                                                    let json = try? JSON(data: _data),
@@ -415,23 +419,35 @@ struct LoginView: View {
                     .disabled(currentStep < 2)
                     .foregroundStyle(currentStep >= 2 ? Color.primary : Color.secondary)
                     Button(action: {
-                        AF.request("https://passport.bilibili.com/x/passport-login/web/login/sms", method: .post, parameters: BiliLoginPost(cid: Int(displayCC)!, tel: Int(accountInput)!, code: Int(passwdInput)!, captcha_key: smsLoginToken)).response { response in
+                        AF.request("https://passport.bilibili.com/x/passport-login/web/login/sms", method: .post, parameters: BiliLoginPost(cid: Int(displayCC) ?? 86, tel: Int(accountInput) ?? 0, code: Int(passwdInput) ?? 0, captcha_key: smsLoginToken)).response { response in
                             let data = response.data
                             if data != nil {
-                                let json = try! JSON(data: data!)
-                                debugPrint(json)
-                                if json["code"].int == 0 {
+                                let json = try? JSON(data: data!)
+                                debugPrint(json ?? "parse error")
+                                if let json, json["code"].int == 0 {
                                     if json["data"]["status"].int == 0 {
-                                        debugPrint(response.response!.headers)
-                                        let setCookie = response.response!.headers["Set-Cookie"]!
-                                        dedeUserID = String(setCookie.split(separator: "DedeUserID=")[1].split(separator: ";")[0])
-                                        dedeUserID__ckMd5 = String(setCookie.split(separator: "DedeUserID__ckMd5=")[1].split(separator: ";")[0])
-                                        if setCookie.hasPrefix("SESSDATA") {
-                                            sessdata = String(setCookie.split(separator: "SESSDATA=")[0].split(separator: ";")[0])
-                                        } else {
-                                            sessdata = String(setCookie.split(separator: "SESSDATA=")[1].split(separator: ";")[0])
+                                        if let setCookie = response.response?.headers["Set-Cookie"] {
+                                            // Parse DedeUserID
+                                            if let duidPart = setCookie.components(separatedBy: "DedeUserID=").last,
+                                               let duidEnd = duidPart.firstIndex(of: ";") {
+                                                dedeUserID = String(duidPart[duidPart.startIndex..<duidEnd])
+                                            }
+                                            // Parse DedeUserID__ckMd5
+                                            if let duidMd5Part = setCookie.components(separatedBy: "DedeUserID__ckMd5=").last,
+                                               let duidMd5End = duidMd5Part.firstIndex(of: ";") {
+                                                dedeUserID__ckMd5 = String(duidMd5Part[duidMd5Part.startIndex..<duidMd5End])
+                                            }
+                                            // Parse SESSDATA (may be at start or later in the string)
+                                            if let sessPart = setCookie.components(separatedBy: "SESSDATA=").last,
+                                               let sessEnd = sessPart.firstIndex(of: ";") {
+                                                sessdata = String(sessPart[sessPart.startIndex..<sessEnd])
+                                            }
+                                            // Parse bili_jct
+                                            if let jctPart = setCookie.components(separatedBy: "bili_jct=").last,
+                                               let jctEnd = jctPart.firstIndex(of: ";") {
+                                                biliJct = String(jctPart[jctPart.startIndex..<jctEnd])
+                                            }
                                         }
-                                        biliJct = String(setCookie.split(separator: "bili_jct=")[1].split(separator: ";")[0])
                                         updateBiliTicket(csrf: biliJct)
                                         dismiss()
                                     } else if json["data"]["status"].int == 1006 {
