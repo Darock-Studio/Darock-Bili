@@ -127,14 +127,7 @@ struct UserDynamicMainView: View {
                                         LazyVGrid(columns: [GridItem(.fixed(50)), GridItem(.fixed(50)), GridItem(.fixed(50))]) {
                                             ForEach(0..<draws.count, id: \.self) { j in
                                                 if isDynamicImagePresented[i].count > j {
-                                                    WebImage(url: URL(string: draws[j]["Src"]! + "@60w_40h"), options: [.progressiveLoad])
-                                                        .cornerRadius(5)
-                                                        .onTapGesture {
-                                                            isDynamicImagePresented[i][j] = true
-                                                        }
-                                                        .navigationDestination(isPresented: $isDynamicImagePresented[i][j]) {
-                                                            ImageViewerView(url: draws[j]["Src"]!)
-                                                        }
+                                                    WatchDynamicThumb(url: draws[j]["Src"]!, isPresented: $isDynamicImagePresented[i][j])
                                                 }
                                             }
                                         }
@@ -252,14 +245,7 @@ struct UserDynamicMainView: View {
                                                             LazyVGrid(columns: [GridItem(.fixed(50)), GridItem(.fixed(50)), GridItem(.fixed(50))]) {
                                                                 ForEach(0..<draws.count, id: \.self) { j in
                                                                     if isDynamicImagePresented[i].count > j {
-                                                                        WebImage(url: URL(string: draws[j]["Src"]! + "@60w_40h"), options: [.progressiveLoad])
-                                                                            .cornerRadius(5)
-                                                                            .onTapGesture {
-                                                                                isDynamicImagePresented[i][j] = true
-                                                                            }
-                                                                            .navigationDestination(isPresented: $isDynamicImagePresented[i][j]) {
-                                                                                ImageViewerView(url: draws[j]["Src"]!)
-                                                                            }
+                                                                        WatchDynamicThumb(url: draws[j]["Src"]!, isPresented: $isDynamicImagePresented[i][j])
                                                                     }
                                                                 }
                                                             }
@@ -457,18 +443,44 @@ struct UserDynamicMainView: View {
                     #endif
                     let itemForCount = dynamics.count
                     dynamics.append([
-                        "WithText": item.1["modules"]["module_dynamic"]["desc"]["text"].string ?? "",
+                        "WithText": { () -> String in
+                            let module = item.1["modules"]["module_dynamic"]
+                            let desc = module["desc"]["text"].string ?? ""
+                            if !desc.isEmpty { return desc }
+                            let major = module["major"]
+                            if major["type"].string == "MAJOR_TYPE_OPUS" {
+                                return major["opus"]["summary"]["text"].string ?? ""
+                            }
+                            if major["type"].string == "MAJOR_TYPE_ARTICLE" {
+                                return major["article"]["title"].string ?? ""
+                            }
+                            return ""
+                        }(),
                         "Type": BiliDynamicType(rawValue: item.1["type"].string ?? "DYNAMIC_TYPE_WORD") ?? .text,
                         "Draws": { () -> [[String: String]]? in
+                            let major = item.1["modules"]["module_dynamic"]["major"]
+                            // Newer image dynamics are returned as OPUS with the pictures under `major.opus`.
+                            if major["type"].string == "MAJOR_TYPE_OPUS" {
+                                var dTmp = [[String: String]]()
+                                for pic in major["opus"]["pics"] {
+                                    #if os(watchOS)
+                                    isDynamicImagePresented[itemForCount].append(false)
+                                    #endif
+                                    dTmp.append(["Src": pic.1["url"].string ?? ""])
+                                }
+                                return dTmp
+                            }
                             if BiliDynamicType(rawValue: item.1["type"].string ?? "DYNAMIC_TYPE_WORD") == .draw {
                                 var dTmp = [[String: String]]()
-                                for draw in item.1["modules"]["module_dynamic"]["major"]["draw"]["items"] {
+                                for draw in major["draw"]["items"] {
+                                    #if os(watchOS)
+                                    isDynamicImagePresented[itemForCount].append(false)
+                                    #endif
                                     dTmp.append(["Src": draw.1["src"].string ?? ""])
                                 }
                                 return dTmp
-                            } else {
-                                return nil
                             }
+                            return nil
                         }(),
                         "Archive": { () -> [String: String]? in
                             if BiliDynamicType(rawValue: item.1["type"].string ?? "DYNAMIC_TYPE_WORD") == .video {
@@ -495,12 +507,35 @@ struct UserDynamicMainView: View {
                             if BiliDynamicType(rawValue: item.1["type"].string ?? "DYNAMIC_TYPE_WORD") == .forward {
                                 let origData = item.1["orig"]
                                 return [
-                                    "WithText": origData["modules"]["module_dynamic"]["desc"]["text"].string ?? "",
+                                    "WithText": { () -> String in
+                                        let module = origData["modules"]["module_dynamic"]
+                                        let desc = module["desc"]["text"].string ?? ""
+                                        if !desc.isEmpty { return desc }
+                                        let major = module["major"]
+                                        if major["type"].string == "MAJOR_TYPE_OPUS" {
+                                            return major["opus"]["summary"]["text"].string ?? ""
+                                        }
+                                        if major["type"].string == "MAJOR_TYPE_ARTICLE" {
+                                            return major["article"]["title"].string ?? ""
+                                        }
+                                        return ""
+                                    }(),
                                     "Type": BiliDynamicType(rawValue: origData["type"].string ?? "DYNAMIC_TYPE_WORD") ?? .text,
                                     "Draws": { () -> [[String: String]]? in
+                                        let major = origData["modules"]["module_dynamic"]["major"]
+                                        if major["type"].string == "MAJOR_TYPE_OPUS" {
+                                            var dTmp = [[String: String]]()
+                                            for pic in major["opus"]["pics"] {
+                                                #if os(watchOS)
+                                                isDynamicImagePresented[itemForCount].append(false)
+                                                #endif
+                                                dTmp.append(["Src": pic.1["url"].string ?? ""])
+                                            }
+                                            return dTmp
+                                        }
                                         if BiliDynamicType(rawValue: origData["type"].string ?? "DYNAMIC_TYPE_WORD") == .draw {
                                             var dTmp = [[String: String]]()
-                                            for draw in origData["modules"]["module_dynamic"]["major"]["draw"]["items"] {
+                                            for draw in major["draw"]["items"] {
                                                 #if os(watchOS)
                                                 isDynamicImagePresented[itemForCount].append(false)
                                                 #endif

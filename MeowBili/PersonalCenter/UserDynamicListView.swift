@@ -44,29 +44,7 @@ struct UserDynamicListView: View {
         WatchFixedScroll {
             Section {
                 if dynamics.isEmpty {
-                    if isLoadingNew {
-                        ProgressView()
-                    } else if didFailLoading {
-                        VStack(spacing: 8) {
-                            Text("动态加载失败")
-                                .font(.system(size: 14))
-                                .foregroundColor(.secondary)
-                            Button("重试") {
-                                ContinueLoadDynamic()
-                            }
-                        }
-                    } else if isLoaded {
-                        VStack(spacing: 8) {
-                            Text("暂无动态")
-                                .font(.system(size: 14))
-                                .foregroundColor(.secondary)
-                            Button("重试") {
-                                ContinueLoadDynamic()
-                            }
-                        }
-                    } else {
-                        ProgressView()
-                    }
+                    emptyStateView
                 }
                 ForEach(0..<dynamics.count, id: \.self) { i in
                     VStack {
@@ -101,14 +79,7 @@ struct UserDynamicListView: View {
                                 LazyVGrid(columns: [GridItem(.fixed(50)), GridItem(.fixed(50)), GridItem(.fixed(50))]) {
                                     ForEach(0..<draws.count, id: \.self) { j in
                                         if isDynamicImagePresented[i].count > j {
-                                            WebImage(url: URL(string: draws[j]["Src"]! + "@60w_40h"), options: [.progressiveLoad])
-                                                .cornerRadius(5)
-                                                .onTapGesture {
-                                                    isDynamicImagePresented[i][j] = true
-                                                }
-                                                .navigationDestination(isPresented: $isDynamicImagePresented[i][j]) {
-                                                    ImageViewerView(url: draws[j]["Src"]!)
-                                                }
+                                            WatchDynamicThumb(url: draws[j]["Src"]!, isPresented: $isDynamicImagePresented[i][j])
                                         }
                                     }
                                 }
@@ -181,14 +152,7 @@ struct UserDynamicListView: View {
                                                     LazyVGrid(columns: [GridItem(.fixed(50)), GridItem(.fixed(50)), GridItem(.fixed(50))]) {
                                                         ForEach(0..<draws.count, id: \.self) { j in
                                                             if isDynamicImagePresented[i].count > j {
-                                                                WebImage(url: URL(string: draws[j]["Src"]! + "@60w_40h"), options: [.progressiveLoad])
-                                                                    .cornerRadius(5)
-                                                                    .onTapGesture {
-                                                                        isDynamicImagePresented[i][j] = true
-                                                                    }
-                                                                    .navigationDestination(isPresented: $isDynamicImagePresented[i][j]) {
-                                                                        ImageViewerView(url: draws[j]["Src"]!)
-                                                                    }
+                                                                WatchDynamicThumb(url: draws[j]["Src"]!, isPresented: $isDynamicImagePresented[i][j])
                                                             }
                                                         }
                                                     }
@@ -267,6 +231,33 @@ struct UserDynamicListView: View {
             if dynamics.isEmpty && !isLoadingNew {
                 ContinueLoadDynamic()
             }
+        }
+    }
+    
+    @ViewBuilder
+    private var emptyStateView: some View {
+        if isLoadingNew {
+            ProgressView()
+        } else if didFailLoading {
+            VStack(spacing: 8) {
+                Text("动态加载失败")
+                    .font(.system(size: 14))
+                    .foregroundColor(.secondary)
+                Button("重试") {
+                    ContinueLoadDynamic()
+                }
+            }
+        } else if isLoaded {
+            VStack(spacing: 8) {
+                Text("暂无动态")
+                    .font(.system(size: 14))
+                    .foregroundColor(.secondary)
+                Button("重试") {
+                    ContinueLoadDynamic()
+                }
+            }
+        } else {
+            ProgressView()
         }
     }
     
@@ -360,21 +351,44 @@ struct UserDynamicListView: View {
                         #endif
                         let itemForCount = dynamics.count
                         dynamics.append([
-                            "WithText": item.1["modules"]["module_dynamic"]["desc"]["text"].string ?? "",
+                            "WithText": { () -> String in
+                                let module = item.1["modules"]["module_dynamic"]
+                                let desc = module["desc"]["text"].string ?? ""
+                                if !desc.isEmpty { return desc }
+                                let major = module["major"]
+                                if major["type"].string == "MAJOR_TYPE_OPUS" {
+                                    return major["opus"]["summary"]["text"].string ?? ""
+                                }
+                                if major["type"].string == "MAJOR_TYPE_ARTICLE" {
+                                    return major["article"]["title"].string ?? ""
+                                }
+                                return ""
+                            }(),
                             "Type": BiliDynamicType(rawValue: item.1["type"].string ?? "DYNAMIC_TYPE_WORD") ?? .text,
                             "Draws": { () -> [[String: String]]? in
+                                let major = item.1["modules"]["module_dynamic"]["major"]
+                                // Newer image dynamics are returned as OPUS with the pictures under `major.opus`.
+                                if major["type"].string == "MAJOR_TYPE_OPUS" {
+                                    var dTmp = [[String: String]]()
+                                    for pic in major["opus"]["pics"] {
+                                        #if os(watchOS)
+                                        isDynamicImagePresented[itemForCount].append(false)
+                                        #endif
+                                        dTmp.append(["Src": pic.1["url"].string ?? ""])
+                                    }
+                                    return dTmp
+                                }
                                 if BiliDynamicType(rawValue: item.1["type"].string ?? "DYNAMIC_TYPE_WORD") == .draw {
                                     var dTmp = [[String: String]]()
-                                    for draw in item.1["modules"]["module_dynamic"]["major"]["draw"]["items"] {
+                                    for draw in major["draw"]["items"] {
                                         #if os(watchOS)
                                         isDynamicImagePresented[itemForCount].append(false)
                                         #endif
                                         dTmp.append(["Src": draw.1["src"].string ?? ""])
                                     }
                                     return dTmp
-                                } else {
-                                    return nil
                                 }
+                                return nil
                             }(),
                             "Archive": { () -> [String: String]? in
                                 if BiliDynamicType(rawValue: item.1["type"].string ?? "DYNAMIC_TYPE_WORD") == .video {
@@ -401,12 +415,35 @@ struct UserDynamicListView: View {
                                 if BiliDynamicType(rawValue: item.1["type"].string ?? "DYNAMIC_TYPE_WORD") == .forward {
                                     let origData = item.1["orig"]
                                     return [
-                                        "WithText": origData["modules"]["module_dynamic"]["desc"]["text"].string ?? "",
+                                        "WithText": { () -> String in
+                                            let module = origData["modules"]["module_dynamic"]
+                                            let desc = module["desc"]["text"].string ?? ""
+                                            if !desc.isEmpty { return desc }
+                                            let major = module["major"]
+                                            if major["type"].string == "MAJOR_TYPE_OPUS" {
+                                                return major["opus"]["summary"]["text"].string ?? ""
+                                            }
+                                            if major["type"].string == "MAJOR_TYPE_ARTICLE" {
+                                                return major["article"]["title"].string ?? ""
+                                            }
+                                            return ""
+                                        }(),
                                         "Type": BiliDynamicType(rawValue: origData["type"].string ?? "DYNAMIC_TYPE_WORD") ?? .text,
                                         "Draws": { () -> [[String: String]]? in
+                                            let major = origData["modules"]["module_dynamic"]["major"]
+                                            if major["type"].string == "MAJOR_TYPE_OPUS" {
+                                                var dTmp = [[String: String]]()
+                                                for pic in major["opus"]["pics"] {
+                                                    #if os(watchOS)
+                                                    isDynamicImagePresented[itemForCount].append(false)
+                                                    #endif
+                                                    dTmp.append(["Src": pic.1["url"].string ?? ""])
+                                                }
+                                                return dTmp
+                                            }
                                             if BiliDynamicType(rawValue: origData["type"].string ?? "DYNAMIC_TYPE_WORD") == .draw {
                                                 var dTmp = [[String: String]]()
-                                                for draw in origData["modules"]["module_dynamic"]["major"]["draw"]["items"] {
+                                                for draw in major["draw"]["items"] {
                                                     #if os(watchOS)
                                                     isDynamicImagePresented[itemForCount].append(false)
                                                     #endif
@@ -487,3 +524,29 @@ struct UserDynamicListView: View {
         #endif
     }
 }
+
+#if os(watchOS)
+/// Fixed size thumbnail used by the dynamic grids on watchOS, the image keeps its layout slot
+/// while it loads so a failed request does not collapse the whole row.
+struct WatchDynamicThumb: View {
+    var url: String
+    @Binding var isPresented: Bool
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 5)
+                .fill(Color(hex: 0x3D3D3D))
+            WebImage(url: URL(string: url + "@60w_40h"), options: [.progressiveLoad])
+                .resizable()
+                .scaledToFill()
+        }
+        .frame(width: 50, height: 40)
+        .clipShape(RoundedRectangle(cornerRadius: 5))
+        .onTapGesture {
+            isPresented = true
+        }
+        .navigationDestination(isPresented: $isPresented) {
+            ImageViewerView(url: url)
+        }
+    }
+}
+#endif
