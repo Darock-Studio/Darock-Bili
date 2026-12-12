@@ -88,10 +88,12 @@ struct SignalErrorView: View {
             }
         }
         .onAppear {
-            let fileName = UserDefaults.standard.string(forKey: "NewSignalError")!
+            guard let fileName = UserDefaults.standard.string(forKey: "NewSignalError") else { return }
             let manager = FileManager.default
             let urlForDocument = manager.urls(for: .documentDirectory, in: .userDomainMask)
-            errorText = try! String(contentsOf: URL(string: (urlForDocument[0] as URL).absoluteString + fileName.replacingOccurrences(of: " ", with: "_").replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "__"))!)
+            guard let url = URL(string: urlForDocument[0].absoluteString + fileName.replacingOccurrences(of: " ", with: "_").replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "__")),
+                  let content = try? String(contentsOf: url) else { return }
+            errorText = content
         }
     }
 }

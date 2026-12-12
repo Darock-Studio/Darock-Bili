@@ -177,7 +177,7 @@ struct LiveDetailView: View {
                 .containerBackground(for: .navigation) {
                     if !isInLowBatteryMode {
                         ZStack {
-                            WebImage(url: URL(string: liveDetails["Cover"]!))
+                            WebImage(url: boundedImageURL(liveDetails["Cover"] ?? "", width: 320))
                                 .resizable()
                                 .onSuccess { _, _, _ in
                                     backgroundPicOpacity = 1.0
@@ -320,7 +320,7 @@ struct LiveDetailView: View {
                                         Spacer()
                                     }
                                     HStack {
-                                        Text("Video.fans.\(Int(String(streamerFansCount).shorter()) ?? 0)")
+                                        Text("Video.fans.\(streamerFansCount)")
                                             .font(.system(size: 11))
                                             .lineLimit(1)
                                             .opacity(0.6)

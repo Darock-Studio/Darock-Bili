@@ -178,6 +178,7 @@ struct SearchView: View {
                 .buttonBorderShape(.roundedRectangle(radius: 16))
 #endif
                 .onChange(of: searchType) {
+                    currentPage = 1
                     NewSearch(keyword: keyword, type: searchType, clear: true)
                 }
             }
@@ -199,17 +200,17 @@ struct SearchView: View {
                 } else if searchType == .user {
                     if users.count != 0 {
                         ForEach(0..<users.count, id: \.self) { i in
-                            NavigationLink(destination: { UserDetailView(uid: users[i]["ID"]! as! String) }, label: {
+                            NavigationLink(destination: { UserDetailView(uid: (users[i]["ID"] as? String) ?? "") }, label: {
                                 HStack {
-                                    WebImage(url: URL(string: users[i]["Pic"]! as! String + "@30w"), options: [.progressiveLoad])
+                                    WebImage(url: URL(string: ((users[i]["Pic"] as? String) ?? "E") + "@30w"), options: [.progressiveLoad])
                                         .clipShape(Circle())
                                     VStack(alignment: .leading) {
                                         HStack {
-                                            Text(users[i]["Name"]! as! String)
+                                            Text((users[i]["Name"] as? String) ?? "")
                                                 .font(.system(size: 14, weight: .bold))
                                                 .lineLimit(1)
                                         }
-                                        Text("Account.videos.\(Int(users[i]["VideoCount"]! as! String) ?? 0)")
+                                        Text("Account.videos.\(Int((users[i]["VideoCount"] as? String) ?? "") ?? 0)")
                                             .font(.system(size: 12))
                                             .foregroundColor(.gray)
                                             .lineLimit(1)
@@ -326,17 +327,17 @@ struct SearchView: View {
     }
 
     func NewSearch(keyword: String, type: SearchType, page: Int = 1, clear: Bool = false) {
+        if clear {
+            isNoResult = false
+            videos.removeAll()
+            users.removeAll()
+            articles.removeAll()
+            bangumis.removeAll()
+            liverooms.removeAll()
+        }
         // It takes a long period of time when changing search type and re-request,
         // only gods know why, so we must make it async.
         DispatchQueue.global().async {
-            if clear {
-                isNoResult = false
-                videos.removeAll()
-                users.removeAll()
-                articles.removeAll()
-                bangumis.removeAll()
-                liverooms.removeAll()
-            }
             let headers: HTTPHeaders = [
                 "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.9",
                 "accept-encoding": "gzip, deflate, br",

@@ -70,7 +70,7 @@ struct bMessageSendView: View {
                                     Text({ () -> String in
                                         let df = DateFormatter()
                                         df.dateFormat = "a hh:mm"
-                                        return df.string(from: Date(timeIntervalSince1970: Double(messages[i]["Timestamp"]!)!))
+                                        return df.string(from: Date(timeIntervalSince1970: Double(messages[i]["Timestamp"] ?? "") ?? 0))
                                     }())
                                     .font(.system(size: 14))
                                     .opacity(0.6)
@@ -105,7 +105,7 @@ struct bMessageSendView: View {
                                     Text({ () -> String in
                                         let df = DateFormatter()
                                         df.dateFormat = "a hh:mm"
-                                        return df.string(from: Date(timeIntervalSince1970: Double(messages[i]["Timestamp"]!)!))
+                                        return df.string(from: Date(timeIntervalSince1970: Double(messages[i]["Timestamp"] ?? "") ?? 0))
                                     }())
                                     .font(.system(size: 14))
                                     .opacity(0.6)
@@ -131,12 +131,14 @@ struct bMessageSendView: View {
                             "cookie": "SESSDATA=\(sessdata);"
                         ]
                         AF.request("https://api.vc.bilibili.com/web_im/v1/web_im/send_msg", method: .post, parameters: ["msg[sender_uid]": Int64(dedeUserID)!, "msg[receiver_id]": uid, "msg[receiver_type]": 1, "msg[msg_type]": 1, "msg[dev_id]": "372778FD-E359-461D-86A3-EA2BCC6FF52A", "msg[timestamp]": Date.now.timeStamp, "msg[content]": "{\"content\":\"\(sendTextCache)\"}", "csrf": biliJct], headers: headers).response { response in
-                            messages.append(["SenderID": dedeUserID, "Text": sendTextCache, "Timestamp": String(Date.now.timeStamp)])
-                            sendTextCache = ""
                             debugPrint(response)
-                            let json = try! JSON(data: response.data!)
-                            if json["code"].int! == 0 {
-                                //tipWithText("发送成功", symbol: "checkmark.circle.fill")
+                            guard let data = response.data, let json = try? JSON(data: data) else {
+                                tipWithText(String(localized: "Direct-message.failed"), symbol: "xmark.circle.fill")
+                                return
+                            }
+                            if json["code"].int ?? -1 == 0 {
+                                messages.append(["SenderID": dedeUserID, "Text": sendTextCache, "Timestamp": String(Date.now.timeStamp)])
+                                sendTextCache = ""
                             } else {
                                 tipWithText(String(localized: "Direct-message.failed"), symbol: "xmark.circle.fill")
                             }
@@ -163,10 +165,15 @@ struct bMessageSendView: View {
         }
         .onAppear {
             RefreshMessages()
-            Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { timer in
-                refreshTimer = timer
-                RefreshMessages(deleteAll: true)
+            if refreshTimer == nil {
+                refreshTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { _ in
+                    RefreshMessages(deleteAll: true)
+                }
             }
+        }
+        .onDisappear {
+            refreshTimer?.invalidate()
+            refreshTimer = nil
         }
     }
     
@@ -182,7 +189,19 @@ struct bMessageSendView: View {
                 }
                 if respJson["data"]["messages"].arrayObject != nil {
                     for message in respJson["data"]["messages"] {
-                        messages.insert(["SenderID": String(message.1["sender_uid"].int64 ?? 0), "Text": String((message.1["content"].string ?? "获取失败").split(separator: ":\"")[1].split(separator: "\"}")[0]).replacingOccurrences(of: "\\n", with: "\n"), "Timestamp": String(message.1["timestamp"].int ?? Date.now.timeStamp)], at: 0)
+                        let rawContent = message.1["content"].string ?? "获取失败"
+                        let textContent: String
+                        if let start = rawContent.range(of: ":\"") {
+                            let afterStart = rawContent[start.upperBound...]
+                            if let end = afterStart.range(of: "\"}") {
+                                textContent = String(afterStart[..<end.lowerBound])
+                            } else {
+                                textContent = String(afterStart)
+                            }
+                        } else {
+                            textContent = rawContent
+                        }
+                        messages.insert(["SenderID": String(message.1["sender_uid"].int64 ?? 0), "Text": textContent.replacingOccurrences(of: "\\n", with: "\n"), "Timestamp": String(message.1["timestamp"].int ?? Date.now.timeStamp)], at: 0)
                     }
                 }
             }

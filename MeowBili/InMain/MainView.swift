@@ -166,6 +166,7 @@ struct MainView: View {
         @State private var isFailedToLoad = false
         @State private var showedAvidList = [UInt64]()
         @State private var freshCount = 0
+        @State private var feedGeneration = 0
         @State private var darockSuggestions = [[String: String]]()
         @State private var isShowingAudioController = false
         var body: some View {
@@ -287,7 +288,7 @@ struct MainView: View {
                         Spacer()
                         HStack {
                             Spacer()
-                            Text("喵哩喵哩\n调试构建。 Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as! String).xc_verd.\(Text({ () -> String in let df = DateFormatter(); df.dateFormat = "yyMMdd-hhmm"; return df.string(from: Date(timeIntervalSince1970: TimeInterval(CodingTime.getCodingTimestamp()))) }()))")
+                            Text("喵哩喵哩\n调试构建。 Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0").xc_verd.\(Text({ () -> String in let df = DateFormatter(); df.dateFormat = "yyMMdd-hhmm"; return df.string(from: Date(timeIntervalSince1970: TimeInterval(CodingTime.getCodingTimestamp()))) }()))")
                                 .font(.system(size: 7))
                                 .multilineTextAlignment(.trailing)
                             Spacer()
@@ -303,7 +304,7 @@ struct MainView: View {
             .navigationTitle("Home")
             .refreshable {
                 videos.removeAll()
-                LoadNewVideos(clearWhenFinish: true)
+                LoadNewVideos(clearWhenFinish: true, force: true)
             }
             .onAppear {
                 LoadDarockSuggestions()
@@ -348,49 +349,61 @@ struct MainView: View {
             .sheet(isPresented: $isNetworkFixPresented, content: { NetworkFixView() })
         }
         
-        func LoadNewVideos(clearWhenFinish: Bool = false) {
+        func LoadNewVideos(clearWhenFinish: Bool = false, force: Bool = false) {
+            // The last row triggers this on every re-render, never run the feed twice at once.
+            if isLoadingNew && !force { return }
             isLoadingNew = true
             isFailedToLoad = false
+            feedGeneration += 1
+            let generation = feedGeneration
             let headers: HTTPHeaders = [
                 "cookie": "SESSDATA=\(sessdata)",
                 "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
             ]
-            var lastShowlist = "&last_showlist="
-            for avid in showedAvidList {
-                lastShowlist += "av_\(avid)"
-            }
-            if lastShowlist == "&last_showlist=" {
-                lastShowlist = ""
-            }
+            // `last_showlist` is a comma separated list of the videos already shown.
+            let lastShowlist = showedAvidList.isEmpty ? "" : "&last_showlist=" + showedAvidList.map { "av_\($0)" }.joined(separator: ",")
             biliWbiSign(paramEncoded: "y_num=5&fresh_type=3&feed_version=V_FAVOR_WATCH_LATER&fresh_idx_1h=\(freshCount)&fetch_row=1&fresh_idx=\(freshCount)&brush=4&homepage_ver=1&ps=20&last_y_num=5&screen=2353-686&seo_info=\(lastShowlist)".base64Encoded()) { signed in
-                if let signed {
-                    requestJSON("https://api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd?\(signed)", headers: headers) { respJson, isSuccess in
-                        if isSuccess {
-                            if !CheckBApiError(from: respJson) { return }
-                            let datas = respJson["data"]["item"]
-                            if clearWhenFinish {
-                                videos = [[String: String]]()
-                            }
-                            for videoInfo in datas {
-                                // Bilibili inserts ADVERTISEMENTS here dirtctly. Ads don't have bvid, filter them
-                                if videoInfo.1["bvid"].string ?? "E" != "" {
-                                    videos.append(["Pic": videoInfo.1["pic"].string ?? "E", "Title": videoInfo.1["title"].string ?? "[加载失败]", "BV": videoInfo.1["bvid"].string ?? "E", "UP": videoInfo.1["owner"]["name"].string ?? "[加载失败]", "View": String(videoInfo.1["stat"]["view"].int ?? -1), "Danmaku": String(videoInfo.1["stat"]["danmaku"].int ?? -1)])
-                                    showedAvidList.append(bv2av(bvid: videoInfo.1["bvid"].string ?? "BV1PP41137Px"))
-                                }
-                            }
+                guard let signed else {
+                    DispatchQueue.main.async {
+                        if generation == feedGeneration {
                             isLoadingNew = false
-                            freshCount++
-                        } else {
+                            isFailedToLoad = true
+                        }
+                    }
+                    if isShowNetworkFixing {
+                        isNetworkFixPresented = true
+                    }
+                    return
+                }
+                requestJSON("https://api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd?\(signed)", headers: headers) { respJson, isSuccess in
+                    DispatchQueue.main.async {
+                        guard generation == feedGeneration else { return }
+                        isLoadingNew = false
+                        guard isSuccess, CheckBApiError(from: respJson) else {
                             isFailedToLoad = true
                             if isShowNetworkFixing {
                                 isNetworkFixPresented = true
                             }
+                            return
                         }
-                    }
-                } else {
-                    isFailedToLoad = true
-                    if isShowNetworkFixing {
-                        isNetworkFixPresented = true
+                        let datas = respJson["data"]["item"]
+                        if clearWhenFinish {
+                            videos = [[String: String]]()
+                        }
+                        var shownBvids = Set(videos.compactMap { $0["BV"] })
+                        for videoInfo in datas {
+                            // Bilibili inserts ADVERTISEMENTS here directly. Ads don't have bvid, filter them
+                            guard let bvid = videoInfo.1["bvid"].string, !bvid.isEmpty,
+                                  !shownBvids.contains(bvid) else { continue }
+                            shownBvids.insert(bvid)
+                            videos.append(["Pic": videoInfo.1["pic"].string ?? "E", "Title": videoInfo.1["title"].string ?? "[加载失败]", "BV": bvid, "UP": videoInfo.1["owner"]["name"].string ?? "[加载失败]", "View": String(videoInfo.1["stat"]["view"].int ?? -1), "Danmaku": String(videoInfo.1["stat"]["danmaku"].int ?? -1)])
+                            showedAvidList.append(bv2av(bvid: bvid))
+                        }
+                        // Keep the exclusion list small enough to stay inside the URL length limit.
+                        if showedAvidList.count > 100 {
+                            showedAvidList.removeFirst(showedAvidList.count - 100)
+                        }
+                        freshCount++
                     }
                 }
             }

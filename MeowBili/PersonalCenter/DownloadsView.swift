@@ -138,15 +138,15 @@ struct DownloadsView: View {
             let files = AppFileManager(path: "dlds").GetRoot() ?? [[String: String]]()
             for file in files {
                 debugPrint(file)
-                if !Bool(file["isDirectory"]!)! {
-                    let name = file["name"]!
-                    let nameWithOutSuffix = String(name.split(separator: ".")[0])
-                    if UserDefaults.standard.dictionary(forKey: nameWithOutSuffix) != nil {
-                        var dicV = UserDefaults.standard.dictionary(forKey: nameWithOutSuffix)! as! [String: String]
+                if !(Bool(file["isDirectory"] ?? "false") ?? false) {
+                    let name = file["name"] ?? ""
+                    let nameWithOutSuffix = String(name.split(separator: ".").first ?? "")
+                    if let rawDict = UserDefaults.standard.dictionary(forKey: nameWithOutSuffix),
+                       var dicV = rawDict as? [String: String] {
                         dicV.updateValue(nameWithOutSuffix, forKey: "BV")
                         if let p = dicV["Path"] {
                             if p.contains("/") {
-                                dicV.updateValue(String(p.split(separator: "/").last!), forKey: "Path")
+                                dicV.updateValue(String(p.split(separator: "/").last ?? ""), forKey: "Path")
                             }
                         }
                         if nameWithOutSuffix.count > 12 {
@@ -160,7 +160,7 @@ struct DownloadsView: View {
                     }
                 }
             }
-            metadatas.sort { Double($0["Time"] ?? "0.0")! > Double($1["Time"] ?? "0.0")! }
+            metadatas.sort { (Double($0["Time"] ?? "0.0") ?? 0) > (Double($1["Time"] ?? "0.0") ?? 0) }
         }
     }
 }
@@ -230,34 +230,52 @@ struct DownloadingListView: View {
                         }
                     } else {
                         Button(action: {
-                            DispatchQueue(label: "com.darock.DarockBili.VideoDownload", qos: .background).async {
-                                if let resumeData = try? Data(contentsOf: URL(filePath: NSHomeDirectory() + "/tmp/VideoDownloadResumeData\(i).drkdatav")) {
-                                    failedDownloadTasks.remove(at: i)
-                                    AF.download(resumingWith: resumeData)
-                                        .downloadProgress { p in
-                                            downloadingProgressDataList[i].pts.send(.init(data: .init(progress: p.fractionCompleted, currentSize: p.completedUnitCount, totalSize: p.totalUnitCount), videoDetails: downloadResumeDatas[i]!))
-                                        }
-                                        .response { r in
-                                            if r.error == nil, let filePath = r.fileURL?.path {
-                                                debugPrint(filePath)
-                                                debugPrint(downloadResumeDatas[i]!["BV"] ?? "")
-                                                var detTmp = downloadResumeDatas[i] ?? [:]
-                                                detTmp.updateValue(filePath, forKey: "Path")
-                                                detTmp.updateValue(String(Date.now.timeIntervalSince1970), forKey: "Time")
-                                                let setKey = detTmp["SetKey"] ?? downloadResumeDatas[i]!["BV"]!
-                                                detTmp.removeValue(forKey: "SetKey")
-                                                UserDefaults.standard.set(detTmp, forKey: setKey)
-                                                downloadingProgressDataList[i].isFinished = true
-                                            } else {
-                                                if FileManager.default.fileExists(atPath: NSHomeDirectory() + "/tmp/VideoDownloadResumeData\(i).drkdatav") {
-                                                    try? FileManager.default.removeItem(atPath: NSHomeDirectory() + "/tmp/VideoDownloadResumeData\(i).drkdatav")
-                                                }
-                                                try? r.resumeData?.write(to: URL(filePath: NSHomeDirectory() + "/tmp/VideoDownloadResumeData\(i).drkdatav"))
-                                                failedDownloadTasks.append(i)
-                                                debugPrint(r.error as Any)
-                                            }
-                                        }
+                            guard let resumeData = try? Data(contentsOf: URL(filePath: NSHomeDirectory() + "/tmp/VideoDownloadResumeData\(i).drkdatav")) else {
+                                tipWithText("无法续传，请重新下载", symbol: "xmark.circle.fill")
+                                return
+                            }
+                            // Claim the task synchronously: the button's visibility is
+                            // updated by a 0.5 s poll, so a second tap before the next
+                            // refresh would otherwise start a duplicate resumption and
+                            // overwrite the cancellable request.
+                            guard let failedIndex = failedDownloadTasks.firstIndex(of: i) else { return }
+                            failedDownloadTasks.remove(at: failedIndex)
+                            localFailedDownloadTasks.removeAll { $0 == i }
+                            let retryRequest = AF.download(resumingWith: resumeData)
+                                .downloadProgress { p in
+                                    DispatchQueue.main.async {
+                                        guard downloadingProgressDataList.indices.contains(i) else { return }
+                                        downloadingProgressDataList[i].pts.send(.init(data: .init(progress: p.fractionCompleted, currentSize: p.completedUnitCount, totalSize: p.totalUnitCount), videoDetails: downloadResumeDatas[i] ?? [:]))
+                                    }
                                 }
+                                .response { r in
+                                    DispatchQueue.main.async {
+                                        guard downloadingProgressDataList.indices.contains(i) else { return }
+                                        if r.error == nil, let filePath = r.fileURL?.path {
+                                            debugPrint(filePath)
+                                            var detTmp = downloadResumeDatas[i] ?? [:]
+                                            detTmp.updateValue(filePath, forKey: "Path")
+                                            detTmp.updateValue(String(Date.now.timeIntervalSince1970), forKey: "Time")
+                                            let setKey = detTmp["SetKey"] ?? detTmp["BV"] ?? ""
+                                            detTmp.removeValue(forKey: "SetKey")
+                                            UserDefaults.standard.set(detTmp, forKey: setKey)
+                                            downloadingProgressDataList[i].isFinished = true
+                                        } else {
+                                            if FileManager.default.fileExists(atPath: NSHomeDirectory() + "/tmp/VideoDownloadResumeData\(i).drkdatav") {
+                                                try? FileManager.default.removeItem(atPath: NSHomeDirectory() + "/tmp/VideoDownloadResumeData\(i).drkdatav")
+                                            }
+                                            try? r.resumeData?.write(to: URL(filePath: NSHomeDirectory() + "/tmp/VideoDownloadResumeData\(i).drkdatav"))
+                                            if !failedDownloadTasks.contains(i) {
+                                                failedDownloadTasks.append(i)
+                                            }
+                                            debugPrint(r.error as Any)
+                                        }
+                                    }
+                                }
+                            if videoDownloadRequests.indices.contains(i) {
+                                videoDownloadRequests[i] = retryRequest
+                            } else {
+                                videoDownloadRequests.append(retryRequest)
                             }
                         }, label: {
                             VStack {

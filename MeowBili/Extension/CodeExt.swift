@@ -183,7 +183,33 @@ func biliWbiSign(paramEncoded: String, completion: @escaping (String?) -> Void) 
     biliWbiSign(parameters: parameters, completion: completion)
 }
 
+private let wbiKeyCacheLock = NSLock()
+private var wbiKeyCache: (imgKey: String, subKey: String, fetchedAt: Date)?
+
+/// WBI keys are valid for a whole day, reusing them avoids a `nav` round trip per request and
+/// keeps consecutive signed requests from looking like a burst to the risk control.
+private func cachedWbiKeys() -> (imgKey: String, subKey: String)? {
+    wbiKeyCacheLock.lock()
+    defer { wbiKeyCacheLock.unlock() }
+    guard let cache = wbiKeyCache, Date().timeIntervalSince(cache.fetchedAt) < 600 else { return nil }
+    return (cache.imgKey, cache.subKey)
+}
+
+private func storeWbiKeys(imgKey: String, subKey: String) {
+    wbiKeyCacheLock.lock()
+    wbiKeyCache = (imgKey, subKey, Date())
+    wbiKeyCacheLock.unlock()
+}
+
 func biliWbiSign(parameters: [String: String], completion: @escaping (String?) -> Void) {
+    if let keys = cachedWbiKeys(),
+       let query = biliWbiSignedQuery(parameters: parameters,
+                                      imgKey: keys.imgKey,
+                                      subKey: keys.subKey,
+                                      timestamp: Int(Date().timeIntervalSince1970.rounded())) {
+        completion(query)
+        return
+    }
     let headers: HTTPHeaders = [
         "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         "Referer": "https://www.bilibili.com/"
@@ -195,6 +221,8 @@ func biliWbiSign(parameters: [String: String], completion: @escaping (String?) -
             completion(nil)
             return
         }
+        storeWbiKeys(imgKey: imgURL.deletingPathExtension().lastPathComponent,
+                     subKey: subURL.deletingPathExtension().lastPathComponent)
         completion(biliWbiSignedQuery(
             parameters: parameters,
             imgKey: imgURL.deletingPathExtension().lastPathComponent,
@@ -274,6 +302,7 @@ func bv2av(bvid: String) -> UInt64 {
     } else {
         fixedBvid = "BV" + bvid
     }
+    guard fixedBvid.utf8.count >= 12 else { return 0 }
     var bvidArray = Array(fixedBvid.utf8)
     
     bvidArray.swapAt(3, 9)
@@ -660,4 +689,167 @@ extension String? {
     static postfix func / (lhs: String?) -> String {
         lhs ?? "[加载失败]"
     }
+}
+
+// MARK: - App Lock
+
+/// Stores only salted hashes of the app lock password / recovery code.
+/// The legacy plaintext keys are migrated and removed.
+enum AppLock {
+    private static let passwordHashKey = "FileLockerPasswordHash"
+    private static let saltKey = "FileLockerSalt"
+    private static let recoveryCodeHashKey = "FileLockerRecoverCodeHash"
+
+    static var isEnabled: Bool {
+        UserDefaults.standard.string(forKey: passwordHashKey) != nil
+    }
+
+    static func setPassword(_ password: String, recoveryCode: String) {
+        // The legacy lock treated an empty password as "disabled".
+        guard !password.isEmpty else { return }
+        let salt = UUID().uuidString
+        UserDefaults.standard.set(salt, forKey: saltKey)
+        UserDefaults.standard.set(hash(normalized(password) + salt), forKey: passwordHashKey)
+        UserDefaults.standard.set(hash(normalized(recoveryCode) + salt), forKey: recoveryCodeHashKey)
+        UserDefaults.standard.removeObject(forKey: "FileLockerPassword")
+        UserDefaults.standard.removeObject(forKey: "FileLockerRecoverCode")
+    }
+
+    static func verifyPassword(_ password: String) -> Bool {
+        guard let salt = UserDefaults.standard.string(forKey: saltKey),
+              let storedHash = UserDefaults.standard.string(forKey: passwordHashKey) else { return false }
+        return hash(normalized(password) + salt) == storedHash
+    }
+
+    static func verifyRecoveryCode(_ code: String) -> Bool {
+        guard let salt = UserDefaults.standard.string(forKey: saltKey),
+              let storedHash = UserDefaults.standard.string(forKey: recoveryCodeHashKey) else { return false }
+        return hash(normalized(code) + salt) == storedHash
+    }
+
+    /// Mirrors the legacy behavior: the lock was enabled iff the saved plaintext
+    /// password was non-empty, and passwords compared with `String ==`
+    /// (canonical Unicode equivalence).
+    static func migrateLegacyIfNeeded() {
+        let defaults = UserDefaults.standard
+        guard let legacyPassword = defaults.string(forKey: "FileLockerPassword") else { return }
+        defer {
+            defaults.removeObject(forKey: "FileLockerPassword")
+            defaults.removeObject(forKey: "FileLockerRecoverCode")
+        }
+        // An empty legacy password meant "lock disabled"; never turn it on.
+        guard !legacyPassword.isEmpty else { return }
+        guard defaults.string(forKey: passwordHashKey) == nil else { return }
+        setPassword(legacyPassword, recoveryCode: defaults.string(forKey: "FileLockerRecoverCode") ?? "")
+    }
+
+    static func disable() {
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: passwordHashKey)
+        defaults.removeObject(forKey: saltKey)
+        defaults.removeObject(forKey: recoveryCodeHashKey)
+        defaults.removeObject(forKey: "FileLockerPassword")
+        defaults.removeObject(forKey: "FileLockerRecoverCode")
+    }
+
+    /// Canonical (NFC) form so canonically equivalent input keeps matching,
+    /// like the legacy `String ==` comparison.
+    private static func normalized(_ value: String) -> String {
+        value.precomposedStringWithCanonicalMapping
+    }
+
+    private static func hash(_ value: String) -> String {
+        SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+// MARK: - Saved accounts
+
+private let savedAccountListKeys = ["userList1", "userList2", "userList3", "userList4"]
+
+/// The four saved-account arrays are stored as parallel columns; load them together
+/// so every mutation can preserve the "one row per UID" invariant.
+private func loadSavedAccountLists() -> [[String]] {
+    savedAccountListKeys.map { key in
+        UserDefaults.standard.stringArray(forKey: key)
+            ?? (UserDefaults.standard.array(forKey: key) as? [String])
+            ?? []
+    }
+}
+
+private func storeSavedAccountLists(_ lists: [[String]]) {
+    for (index, key) in savedAccountListKeys.enumerated() where index < lists.count {
+        UserDefaults.standard.set(lists[index], forKey: key)
+    }
+}
+
+/// Adds the account or refreshes the existing row, collapsing any legacy duplicates.
+func upsertCurrentAccountInSavedList(id: String, md5: String, sessdata: String, biliJct: String) {
+    guard !id.isEmpty else { return }
+    var lists = loadSavedAccountLists()
+    let values = [id, md5, sessdata, biliJct]
+    let matches = lists[0].indices.filter { lists[0][$0] == id }
+    if let firstMatch = matches.first {
+        for column in lists.indices where firstMatch < lists[column].count {
+            lists[column][firstMatch] = values[column]
+        }
+        for duplicate in matches.dropFirst().reversed() {
+            for column in lists.indices where duplicate < lists[column].count {
+                lists[column].remove(at: duplicate)
+            }
+        }
+    } else {
+        for column in lists.indices {
+            lists[column].append(values[column])
+        }
+    }
+    storeSavedAccountLists(lists)
+}
+
+/// Removes every saved row for the UID (old versions could store duplicates).
+func removeCurrentAccountFromSavedList(_ uid: String) {
+    guard !uid.isEmpty else { return }
+    var lists = loadSavedAccountLists()
+    let removedIndices = Set(lists[0].indices.filter { lists[0][$0] == uid })
+    guard !removedIndices.isEmpty else { return }
+    for column in lists.indices {
+        lists[column] = lists[column].enumerated()
+            .filter { !removedIndices.contains($0.offset) }
+            .map { $0.element }
+    }
+    storeSavedAccountLists(lists)
+}
+
+/// Constrains a Bilibili image URL to the requested pixel size.
+///
+/// Bilibili serves originals (up to 1920×1080 covers and 1000+² avatars); decoding
+/// them for a 35 pt view burns tens of MB. That alone can cross the watchOS 300 MB
+/// jetsam limit, so every remote image is requested at its display size.
+func boundedImageURL(_ rawURL: String, width: Int, height: Int? = nil) -> URL? {
+    guard !rawURL.isEmpty else { return nil }
+    // Respect a size/format suffix the caller already chose.
+    guard !rawURL.contains("@") else { return URL(string: rawURL) }
+    guard rawURL.contains("hdslb.com") || rawURL.contains("biliimg.com") else {
+        return URL(string: rawURL)
+    }
+    let suffix = height.map { "@\(width)w_\($0)h_1c" } ?? "@\(width)w"
+    return URL(string: rawURL + suffix)
+}
+
+var appSemanticVersion: String {
+    guard let url = Bundle.main.url(forResource: "SemanticVersion", withExtension: "drkdatas"),
+          let content = try? String(contentsOf: url),
+          let firstLine = content.split(separator: "\n").first else {
+        return "Unknown"
+    }
+    return String(firstLine)
+}
+
+var appCurrentChannel: String {
+    guard let url = Bundle.main.url(forResource: "CurrentChannel", withExtension: "drkdatac"),
+          let content = try? String(contentsOf: url),
+          let firstLine = content.split(separator: "\n").first else {
+        return "Unknown"
+    }
+    return String(firstLine)
 }

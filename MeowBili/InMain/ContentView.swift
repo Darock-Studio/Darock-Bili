@@ -21,6 +21,7 @@ import Alamofire
 import SwiftyJSON
 import DarockFoundation
 import SDWebImageSwiftUI
+import SDWebImage
 
 var pIsAudioControllerAvailable = false
 var pShouldPresentAudioController = false
@@ -44,6 +45,7 @@ struct ContentView: View {
     @State private var userFaceUrl = ""
     @State private var isAudioControllerPresented = false
     @State private var isNewFeaturePresented = false
+    @State private var audioPollTimer: Timer?
     @FocusState private var isSearchKeyboardFocused: Bool
     var body: some View {
         Group {
@@ -58,6 +60,9 @@ struct ContentView: View {
         .sheet(isPresented: $isAudioControllerPresented, content: { AudioControllerView() })
         .sheet(isPresented: $isNewFeaturePresented, onDismiss: {
             isNewFeatureTipped = true
+            if !isReadTerms {
+                isTermsPresented = true
+            }
         }, content: { NewFeaturesView() })
         #endif
         .sheet(isPresented: $isTermsPresented, onDismiss: {
@@ -70,19 +75,31 @@ struct ContentView: View {
             #if os(watchOS)
             if !isNewFeatureTipped {
                 isNewFeaturePresented = true
-            }
-            if !isReadTerms {
+            } else if !isReadTerms {
                 isTermsPresented = true
             }
-            Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
-                if pShouldPresentAudioController {
-                    pShouldPresentAudioController = false
-                    isAudioControllerPresented = true
+            if audioPollTimer == nil {
+                audioPollTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
+                    if pShouldPresentAudioController {
+                        pShouldPresentAudioController = false
+                        isAudioControllerPresented = true
+                    }
                 }
             }
             #endif
         }
+        #if os(watchOS)
+        .onDisappear {
+            audioPollTimer?.invalidate()
+            audioPollTimer = nil
+        }
+        #endif
         .onAppear {
+            #if os(watchOS)
+            // The watch app is limited to ~300 MB; never keep decoded originals in memory.
+            SDImageCache.shared.config.shouldCacheImagesInMemory = false
+            SDImageCache.shared.clearMemory()
+            #endif
             updateBiliTicket(csrf: biliJct)
             if dedeUserID != "" {
                 Task {
@@ -107,7 +124,7 @@ struct ContentView: View {
                                 Button(action: {
                                     mainTabSelection = 2
                                 }, label: {
-                                    WebImage(url: URL(string: userFaceUrl))
+                                    WebImage(url: boundedImageURL(userFaceUrl, width: 96, height: 96))
                                         .resizable()
                                         .placeholder {
                                             Circle()
@@ -155,7 +172,7 @@ struct ContentView: View {
                             Button(action: {
                                 mainTabSelection = 2
                             }, label: {
-                                WebImage(url: URL(string: userFaceUrl))
+                                WebImage(url: boundedImageURL(userFaceUrl, width: 96, height: 96))
                                     .resizable()
                                     .placeholder {
                                         Circle()

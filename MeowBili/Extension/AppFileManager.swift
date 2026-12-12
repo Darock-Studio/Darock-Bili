@@ -80,10 +80,12 @@ class AppFileManager {
             folderUrl = URL(string: ((urlForDocument[0] as URL).absoluteString + "\(path)/\(folder)/"))!
         }
         let contentsOfPath = try? manager.contentsOfDirectory(atPath: folderUrl.path)
-        if contentsOfPath != nil {
+        if let contentsOfPath {
             var names = [String]()
-            for i in contentsOfPath! where i.contains(".") && i.split(separator: ".")[1] != "plist" {
-                names.append(withExt ? i : String(i.split(separator: ".")[0]))
+            for i in contentsOfPath {
+                let components = i.split(separator: ".")
+                guard components.count > 1, components[1] != "plist" else { continue }
+                names.append(withExt ? i : String(components[0]))
             }
             return names
         } else {
@@ -113,7 +115,11 @@ class AppFileManager {
         let manager = FileManager.default
         let urlForDocument = manager.urls(for: .documentDirectory, in: .userDomainMask)
         let folderStr = urlForDocument[0].path + "/\(path)/\(name)"
-        try! manager.createDirectory(atPath: folderStr, withIntermediateDirectories: true)
+        do {
+            try manager.createDirectory(atPath: folderStr, withIntermediateDirectories: true)
+        } catch {
+            debugPrint("创建文件夹失败: \(error.localizedDescription)")
+        }
     }
     /// 删除文件(夹)
     /// - Parameter name: 文件(夹)名
@@ -165,7 +171,7 @@ class AppFileManager {
             fileUrl = URL(string: urlForDocument[0].absoluteString + "\(path)/\(folder)/metadata.plist")!
         }
         if let nArray = NSArray(contentsOf: fileUrl) {
-            return nArray as! [String]?
+            return nArray as? [String]
         } else {
             return nil
         }
@@ -225,7 +231,11 @@ class AppFileManager {
         } else {
             toFileUrl = URL(string: ((urlForDocument[0] as URL).absoluteString + "\(path)/\(to)/\(file)"))!
         }
-        try! manager.moveItem(at: srcFileUrl, to: toFileUrl)
+        do {
+            try manager.moveItem(at: srcFileUrl, to: toFileUrl)
+        } catch {
+            debugPrint("移动文件失败: \(error.localizedDescription)")
+        }
     }
     
     private func directoryIsExists(_ path: String) -> Bool {

@@ -55,6 +55,7 @@ struct VideoDetailView: View {
     @State private var videoPages = [[String: String]]()
     @State private var goodVideos = [[String: String]]()
     @State private var owner = [String: String]()
+    @State private var staffMembers = [[String: String]]()
     @State private var stat = [String: String]()
     @State private var honors = [String]()
     @State private var tags = [String]()
@@ -72,6 +73,7 @@ struct VideoDetailView: View {
     @State private var tagDisplayedNum = 0
     @State private var currentDetailSelection = 1
     @State private var playingPageIndex = 0
+    @State private var playbackSourceGeneration = 0
     @State private var videoLink = ""
     @State private var videoBvid = ""
     @State private var videoCID: Int64 = 0
@@ -158,10 +160,8 @@ struct VideoDetailView: View {
                 if isSuccess {
                     let datas = respJson["data"]
                     for data in datas {
-                        if data.1["bvid"].string == nil {
-                            return
-                        }
-                        goodVideos.append(["Pic": data.1["pic"].string ?? "E", "Title": data.1["title"].string ?? "[加载失败]", "BV": data.1["bvid"].string!, "UP": data.1["owner"]["name"].string ?? "[加载失败]", "View": String(data.1["stat"]["view"].int ?? -1), "Danmaku": String(data.1["stat"]["danmaku"].int ?? -1)])
+                        guard let bvid = data.1["bvid"].string, !bvid.isEmpty else { continue }
+                        goodVideos.append(["Pic": data.1["pic"].string ?? "E", "Title": data.1["title"].string ?? "[加载失败]", "BV": bvid, "UP": data.1["owner"]["name"].string ?? "[加载失败]", "View": String(data.1["stat"]["view"].int ?? -1), "Danmaku": String(data.1["stat"]["danmaku"].int ?? -1)])
                     }
                 }
             }
@@ -175,6 +175,17 @@ struct VideoDetailView: View {
                     videoDetails.updateValue(String(respJson["data"]["stat"]["danmaku"].int ?? 0), forKey: "Danmaku")
                     
                     owner = ["Name": respJson["data"]["owner"]["name"].string ?? "[加载失败]", "Face": respJson["data"]["owner"]["face"].string ?? "E", "ID": String(respJson["data"]["owner"]["mid"].int64 ?? -1)]
+                    let ownerMID = respJson["data"]["owner"]["mid"].int64 ?? -1
+                    staffMembers = respJson["data"]["staff"].arrayValue.compactMap { member in
+                        guard let name = member["name"].string, !name.isEmpty else { return nil }
+                        let memberMID = member["mid"].int64 ?? -1
+                        // The owner already has the author card; only list co-creators here.
+                        guard memberMID != ownerMID else { return nil }
+                        return ["Name": name,
+                                "Face": member["face"].string ?? "E",
+                                "Title": member["title"].string ?? "",
+                                "MID": String(memberMID)]
+                    }
                     stat = ["Like": String(respJson["data"]["stat"]["like"].int ?? -1), "Coin": String(respJson["data"]["stat"]["coin"].int ?? -1), "Favorite": String(respJson["data"]["stat"]["favorite"].int ?? -1)]
                     videoDesc = respJson["data"]["desc"].string ?? "[加载失败]".replacingOccurrences(of: "\\n", with: "\n")
 
@@ -188,8 +199,9 @@ struct VideoDetailView: View {
                         honors.append("")
                     }
                     for honor in respJson["data"]["honor_reply"]["honor"] {
-                        let typeIndex = honor.1["type"].int! - 1
-                        if typeIndex <= honors.endIndex && typeIndex >= 0 {
+                        guard let typeInt = honor.1["type"].int, typeInt > 0 else { continue }
+                        let typeIndex = typeInt - 1
+                        if typeIndex >= 0 && typeIndex < honors.count {
                             honors[typeIndex] = honor.1["desc"].string ?? "[加载失败]"
                         }
                     }
@@ -218,7 +230,9 @@ struct VideoDetailView: View {
                                         if isSuccess {
                                             let subTitles = respJson["body"]
                                             for subTitle in subTitles {
-                                                self.subTitles.append(["Start": String(subTitle.1["from"].double!), "End": String(subTitle.1["to"].double!), "Content": subTitle.1["content"].string!])
+                                                if let from = subTitle.1["from"].double, let to = subTitle.1["to"].double, let content = subTitle.1["content"].string {
+                                                    self.subTitles.append(["Start": String(from), "End": String(to), "Content": content])
+                                                }
                                             }
                                         }
                                     }
@@ -238,8 +252,10 @@ struct VideoDetailView: View {
                 }
             }
             
-            if videoDetails["Title"]!.contains("<em class=\"keyword\">") {
-                videoDetails["Title"] = "\(String(videoDetails["Title"]!.hasPrefix("<em class=\"keyword\">") ? "" : (videoDetails["Title"]!.split(separator: "<em class=\"keyword\">")[0])))\(String(videoDetails["Title"]!.split(separator: "<em class=\"keyword\">")[videoDetails["Title"]!.hasPrefix("<em class=\"keyword\">") ? 0 : 1].split(separator: "</em>")[0]))\(String(videoDetails["Title"]!.hasSuffix("</em>") ? "" : videoDetails["Title"]!.split(separator: "</em>")[1]))"
+            if let title = videoDetails["Title"], title.contains("<em class=\"keyword\">") {
+                videoDetails["Title"] = title
+                    .replacingOccurrences(of: "<em class=\"keyword\">", with: "")
+                    .replacingOccurrences(of: "</em>", with: "")
             }
             
             #if !os(watchOS)
@@ -261,7 +277,15 @@ struct VideoDetailView: View {
                 Group {
                     TabView(selection: $mainVerticalTabViewSelection) {
                         watchDetailFirstPage
-                            .wrapIf({ if #unavailable(watchOS 26) { true } else { false } }()) { content in
+                            .wrapIf({
+                                #if targetEnvironment(simulator)
+                                // The watchOS 26.0+ simulator reserves more space for the bottomBar
+                                // than a real device does, shifting the whole page upward.
+                                true
+                                #else
+                                if #unavailable(watchOS 26) { true } else { false }
+                                #endif
+                            }()) { content in
                                 // The bottomBar of this view in watchOS older than 26.0 is placed at a place
                                 // higher than expected, we have to add an offset manually.
                                 content
@@ -322,7 +346,7 @@ struct VideoDetailView: View {
             .containerBackground(for: .navigation) {
                 if !isInLowBatteryMode {
                     ZStack {
-                        WebImage(url: URL(string: videoDetails["Pic"]!))
+                        WebImage(url: boundedImageURL(videoDetails["Pic"] ?? "", width: 240))
                             .onSuccess { _, _, _ in
                                 backgroundPicOpacity = 1.0
                             }
@@ -339,7 +363,7 @@ struct VideoDetailView: View {
             CommentsView(oid: String(videoDetails["BV"]!.dropFirst().dropFirst()))
                 .containerBackground(for: .navigation) {
                     ZStack {
-                        WebImage(url: URL(string: videoDetails["Pic"]!))
+                        WebImage(url: boundedImageURL(videoDetails["Pic"] ?? "", width: 240))
                             .resizable()
                             .blur(radius: 20)
                         Color.black
@@ -468,7 +492,7 @@ struct VideoDetailView: View {
                             if owner["ID"] != nil {
                                 NavigationLink(destination: { UserDetailView(uid: owner["ID"]!) }, label: {
                                     HStack {
-                                        WebImage(url: URL(string: owner["Face"]!))
+                                        WebImage(url: boundedImageURL(owner["Face"] ?? "", width: 80, height: 80), options: [.progressiveLoad, .scaleDownLargeImages])
                                             .resizable()
                                             .placeholder {
                                                 Circle()
@@ -507,6 +531,9 @@ struct VideoDetailView: View {
                                     let provider = NSItemProvider(item: itemData as NSSecureCoding?, typeIdentifier: UTType.data.identifier)
                                     return provider
                                 }
+                            }
+                            if !staffMembers.isEmpty {
+                                staffRow
                             }
                             VStack {
                                 HStack {
@@ -616,27 +643,29 @@ struct VideoDetailView: View {
                                         HStack {
                                             ForEach(0..<videoPages.count, id: \.self) { i in
                                                 Button(action: {
+                                                    playbackSourceGeneration += 1
+                                                    let generation = playbackSourceGeneration
                                                     if videoGetterSource == "official" {
                                                         let headers: HTTPHeaders = [
                                                             "cookie": "SESSDATA=\(sessdata)",
                                                             "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                                                         ]
-                                                        let cid = videoPages[i]["CID"]!
-                                                        videoCID = Int64(cid)!
-                                                        requestJSON("https://api.bilibili.com/x/player/playurl?bvid=\(videoDetails["BV"]!)&cid=\(cid)&qn=\(sessdata == "" ? 64 : 80)", headers: headers) { respJson, isSuccess in
-                                                            if isSuccess {
-                                                                if !CheckBApiError(from: respJson) { return }
-                                                                videoLink = respJson["data"]["durl"][0]["url"].string!.replacingOccurrences(of: "\\u0026", with: "&")
-                                                                videoBvid = videoDetails["BV"]!
-                                                                playingPageIndex = i
+                                                        guard let cidString = videoPages[i]["CID"], let cidValue = Int64(cidString) else { return }
+                                                        requestJSON("https://api.bilibili.com/x/player/playurl?bvid=\(videoDetails["BV"]!)&cid=\(cidString)&qn=\(sessdata == "" ? 64 : 80)", headers: headers) { respJson, isSuccess in
+                                                            guard playbackSourceGeneration == generation else { return }
+                                                            guard isSuccess, CheckBApiError(from: respJson),
+                                                                  let playURL = respJson["data"]["durl"][0]["url"].string,
+                                                                  applyPlaybackSource(playURL, cid: cidValue, pageIndex: i) else {
+                                                                tipWithText("获取播放地址失败，请重试", symbol: "xmark.circle.fill")
+                                                                return
                                                             }
                                                         }
                                                     } else if videoGetterSource == "injahow" {
                                                         requestString("https://api.injahow.cn/bparse/?bv=\(videoDetails["BV"]!.dropFirst().dropFirst())&p=\(i + 1)&type=video&q=32&format=mp4&otype=url") { respStr, isSuccess in
-                                                            if isSuccess {
-                                                                videoLink = respStr
-                                                                videoBvid = videoDetails["BV"]!
-                                                                playingPageIndex = i
+                                                            guard playbackSourceGeneration == generation else { return }
+                                                            guard isSuccess, applyPlaybackSource(respStr, pageIndex: i) else {
+                                                                tipWithText("获取播放地址失败，请重试", symbol: "xmark.circle.fill")
+                                                                return
                                                             }
                                                         }
                                                     }
@@ -866,11 +895,54 @@ struct VideoDetailView: View {
         .presentationDetents([.medium, .large])
         #endif
     }
+    @ViewBuilder var staffRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Image(systemName: "person.2")
+                Text("共创者")
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(0..<staffMembers.count, id: \.self) { i in
+                        NavigationLink(destination: { UserDetailView(uid: staffMembers[i]["MID"] ?? "") }, label: {
+                            HStack(spacing: 6) {
+                                WebImage(url: boundedImageURL(staffMembers[i]["Face"] ?? "", width: 72, height: 72), options: [.progressiveLoad, .scaleDownLargeImages])
+                                    .resizable()
+                                    .placeholder {
+                                        Circle()
+                                            .frame(width: 28, height: 28)
+                                            .redacted(reason: .placeholder)
+                                    }
+                                    .clipShape(Circle())
+                                    .frame(width: 28, height: 28)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(staffMembers[i]["Name"] ?? "")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .lineLimit(1)
+                                    Text(staffMembers[i]["Title"] ?? "")
+                                        .font(.system(size: 10))
+                                        .opacity(0.6)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .padding(6)
+                            .background(Color.gray.opacity(0.2))
+                            .cornerRadius(10)
+                        })
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+    }
+    
     #if os(watchOS)
     @ViewBuilder var watchDetailFirstPage: some View {
         VStack {
             Spacer()
-            WebImage(url: URL(string: videoDetails["Pic"]! + "@240w_160h")!, options: [.progressiveLoad, .scaleDownLargeImages])
+            WebImage(url: boundedImageURL(videoDetails["Pic"] ?? "", width: 240), options: [.progressiveLoad, .scaleDownLargeImages])
                 .placeholder {
                     RoundedRectangle(cornerRadius: 14)
                         .frame(width: 120, height: 80)
@@ -905,7 +977,7 @@ struct VideoDetailView: View {
                 if owner["ID"] != nil {
                     NavigationLink(destination: { UserDetailView(uid: owner["ID"]!) }, label: {
                         HStack {
-                            WebImage(url: URL(string: owner["Face"]! + "@100w"))
+                            WebImage(url: boundedImageURL(owner["Face"] ?? "", width: 100, height: 100), options: [.progressiveLoad, .scaleDownLargeImages])
                                 .resizable()
                                 .placeholder {
                                     Circle()
@@ -940,6 +1012,48 @@ struct VideoDetailView: View {
                     }
                     .buttonBorderShape(.roundedRectangle(radius: 18))
                     .accessibilityIdentifier("AuthorDetailButton")
+                }
+                if !staffMembers.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "person.2")
+                            Text("共创者")
+                                .font(.system(size: 12, weight: .semibold))
+                            Spacer()
+                        }
+                        ForEach(0..<staffMembers.count, id: \.self) { i in
+                            NavigationLink(destination: { UserDetailView(uid: staffMembers[i]["MID"] ?? "") }, label: {
+                                HStack(spacing: 8) {
+                                    WebImage(url: boundedImageURL(staffMembers[i]["Face"] ?? "", width: 72, height: 72), options: [.progressiveLoad, .scaleDownLargeImages])
+                                        .resizable()
+                                        .placeholder {
+                                            Circle()
+                                                .frame(width: 28, height: 28)
+                                                .redacted(reason: .placeholder)
+                                        }
+                                        .clipShape(Circle())
+                                        .frame(width: 28, height: 28)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(staffMembers[i]["Name"] ?? "")
+                                            .font(.system(size: 13, weight: .medium))
+                                            .lineLimit(1)
+                                        if let title = staffMembers[i]["Title"], !title.isEmpty {
+                                            Text(title)
+                                                .font(.system(size: 10))
+                                                .opacity(0.6)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    Spacer()
+                                }
+                                .padding(6)
+                                .background(Color.gray.opacity(0.2))
+                                .cornerRadius(10)
+                            })
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 10)
                 }
                 LazyVStack {
                     HStack {
@@ -1090,49 +1204,78 @@ struct VideoDetailView: View {
     }
     #endif
     
+    /// Applies a verified playback source atomically.
+    /// The link, CID and selected part are updated together only when the URL is
+    /// usable, so a failed playurl response can never leave the player pointing at
+    /// another part while the old stream is still playing.
+    @discardableResult
+    func applyPlaybackSource(_ rawLink: String, cid: Int64? = nil, pageIndex: Int? = nil) -> Bool {
+        let link = rawLink.replacingOccurrences(of: "\\u0026", with: "&")
+        guard !link.isEmpty else { return false }
+        videoLink = link
+        if let cid { videoCID = cid }
+        if let pageIndex { playingPageIndex = pageIndex }
+        videoBvid = videoDetails["BV"] ?? videoBvid
+        return true
+    }
+
     @inline(__always)
     func decodeVideo(isAudio: Bool = false) {
+        playbackSourceGeneration += 1
+        let generation = playbackSourceGeneration
         let headers: HTTPHeaders = [
             "cookie": "SESSDATA=\(sessdata); buvid3=\(globalBuvid3); buvid4=\(globalBuvid4)",
             "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         ]
         if videoGetterSource == "official" || isAudio {
             requestJSON("https://api.bilibili.com/x/web-interface/view?bvid=\(videoDetails["BV"]!)", headers: headers) { respJson, isSuccess in
-                if isSuccess {
-                    if !CheckBApiError(from: respJson) { return }
-                    let cid = respJson["data"]["pages"][0]["cid"].int64!
-                    requestJSON("https://api.bilibili.com/x/player/playurl?bvid=\(videoDetails["BV"]!)&cid=\(cid)&qn=\(sessdata == "" ? 64 : 80)", headers: headers) { respJson, isSuccess in
-                        if isSuccess {
-                            if !CheckBApiError(from: respJson) { return }
-                            videoLink = respJson["data"]["durl"][0]["url"].string!.replacingOccurrences(of: "\\u0026", with: "&")
-                            videoCID = cid
-                            videoBvid = videoDetails["BV"]!
-                            #if !os(watchOS)
-                            isDecoded = true
-                            #else
-                            if !isAudio {
-                                isVideoPlayerPresented = true
-                            } else {
-                                playAudio(url: videoLink, id: videoDetails["BV"]!)
-                            }
-                            isLoading = false
-                            #endif
-                        }
+                guard playbackSourceGeneration == generation else { return }
+                guard isSuccess, CheckBApiError(from: respJson),
+                      let cid = respJson["data"]["pages"][0]["cid"].int64 else {
+                    #if os(watchOS)
+                    isLoading = false
+                    #endif
+                    return
+                }
+                requestJSON("https://api.bilibili.com/x/player/playurl?bvid=\(videoDetails["BV"]!)&cid=\(cid)&qn=\(sessdata == "" ? 64 : 80)", headers: headers) { respJson, isSuccess in
+                    guard playbackSourceGeneration == generation else { return }
+                    guard isSuccess, CheckBApiError(from: respJson),
+                          let playURL = respJson["data"]["durl"][0]["url"].string,
+                          applyPlaybackSource(playURL, cid: cid) else {
+                        #if os(watchOS)
+                        isLoading = false
+                        #endif
+                        tipWithText("获取播放地址失败，请重试", symbol: "xmark.circle.fill")
+                        return
                     }
+                    #if !os(watchOS)
+                    isDecoded = true
+                    #else
+                    if !isAudio {
+                        isVideoPlayerPresented = true
+                    } else {
+                        playAudio(url: videoLink, id: videoDetails["BV"]!)
+                    }
+                    isLoading = false
+                    #endif
                 }
             }
         } else if videoGetterSource == "injahow" {
             requestString("https://api.injahow.cn/bparse/?bv=\(videoDetails["BV"]!.dropFirst().dropFirst())&p=1&type=video&q=80&format=mp4&otype=url") { respStr, isSuccess in
-                if isSuccess {
-                    videoLink = respStr
-                    videoBvid = videoDetails["BV"]!
-                    #if !os(watchOS)
-                    isDecoded = true
-                    #else
-                    isVideoPlayerPresented = true
+                guard playbackSourceGeneration == generation else { return }
+                guard isSuccess, applyPlaybackSource(respStr) else {
+                    #if os(watchOS)
                     isLoading = false
                     #endif
+                    tipWithText("获取播放地址失败，请重试", symbol: "xmark.circle.fill")
+                    return
                 }
+                #if !os(watchOS)
+                isDecoded = true
+                #else
+                isVideoPlayerPresented = true
+                isLoading = false
+                #endif
             }
         }
     }
@@ -1164,7 +1307,11 @@ struct VideoDetailView: View {
                                 AF.request("https://api.bilibili.com/x/v3/fav/resource/deal", method: .post, parameters: ["rid": avid, "type": 2, "\(isFavoriteTargetIn[i] ? "del" : "add")_media_ids": Int64(favoriteFolderList[i]["ID"]!)!, "csrf": biliJct], headers: headers).response { response in
                                     debugPrint(response)
                                     if let rpd = response.data {
-                                        if !CheckBApiError(from: try! JSON(data: rpd)) {
+                                        guard let parsedJson = try? JSON(data: rpd) else {
+                                            isItemLoading[i] = false
+                                            return
+                                        }
+                                        if !CheckBApiError(from: parsedJson) {
                                             isItemLoading[i] = false
                                             return
                                         }
@@ -1245,6 +1392,7 @@ struct VideoDetailView: View {
         @State private var videoLink = ""
         @State private var videoBvid = ""
         @State private var videoCID: Int64 = 0
+        @State private var playbackSourceGeneration = 0
         var body: some View {
             List {
                 if videoPages.count != 0 {
@@ -1288,18 +1436,18 @@ struct VideoDetailView: View {
                                     "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                                 ]
                                 requestJSON("https://api.bilibili.com/x/web-interface/view?bvid=\(videoDetails["BV"]!)", headers: headers) { respJson, isSuccess in
-                                    if isSuccess {
-                                        if !CheckBApiError(from: respJson) { return }
-                                        let cid = respJson["data"]["pages"][i]["cid"].int64!
-                                        videoCID = cid
-                                        requestJSON("https://api.bilibili.com/x/player/playurl?bvid=\(videoDetails["BV"]!)&cid=\(cid)&qn=\(sessdata == "" ? 64 : 80)", headers: headers) { respJson, isSuccess in
-                                            if isSuccess {
-                                                if !CheckBApiError(from: respJson) { return }
-                                                VideoDownloadView.downloadLink = respJson["data"]["durl"][0]["url"].string!.replacingOccurrences(of: "\\u0026", with: "&")
-                                                VideoDownloadView.downloadCID = videoCID
-                                                isDownloadPresented = true
-                                            }
+                                    guard isSuccess, CheckBApiError(from: respJson),
+                                          let cid = respJson["data"]["pages"][i]["cid"].int64 else { return }
+                                    requestJSON("https://api.bilibili.com/x/player/playurl?bvid=\(videoDetails["BV"]!)&cid=\(cid)&qn=\(sessdata == "" ? 64 : 80)", headers: headers) { respJson, isSuccess in
+                                        guard isSuccess, CheckBApiError(from: respJson),
+                                              let playURL = respJson["data"]["durl"][0]["url"].string,
+                                              !playURL.isEmpty else {
+                                            tipWithText("获取播放地址失败，请重试", symbol: "xmark.circle.fill")
+                                            return
                                         }
+                                        VideoDownloadView.downloadLink = playURL.replacingOccurrences(of: "\\u0026", with: "&")
+                                        VideoDownloadView.downloadCID = cid
+                                        isDownloadPresented = true
                                     }
                                 }
                             }, label: {
@@ -1316,37 +1464,58 @@ struct VideoDetailView: View {
             })
         }
         
+        /// Same contract as `VideoDetailView.applyPlaybackSource`: the page's link and
+        /// CID are committed together, and never when the response has no usable URL.
+        @discardableResult
+        func applyPlaybackSource(_ rawLink: String, cid: Int64? = nil) -> Bool {
+            let link = rawLink.replacingOccurrences(of: "\\u0026", with: "&")
+            guard !link.isEmpty else { return false }
+            videoLink = link
+            if let cid { videoCID = cid }
+            videoBvid = videoDetails["BV"] ?? videoBvid
+            return true
+        }
+        
         @inline(__always)
         func decodeVideo(forPageIndex pageIndex: Int? = nil) {
+            playbackSourceGeneration += 1
+            let generation = playbackSourceGeneration
             let headers: HTTPHeaders = [
                 "cookie": "SESSDATA=\(sessdata); buvid3=\(globalBuvid3); buvid4=\(globalBuvid4)",
                 "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
             ]
             if videoGetterSource == "official" {
                 requestJSON("https://api.bilibili.com/x/web-interface/view?bvid=\(videoDetails["BV"]!)", headers: headers) { respJson, isSuccess in
-                    if isSuccess {
-                        if !CheckBApiError(from: respJson) { return }
-                        let cid = respJson["data"]["pages"][pageIndex ?? 0]["cid"].int64!
-                        requestJSON("https://api.bilibili.com/x/player/playurl?bvid=\(videoDetails["BV"]!)&cid=\(cid)&qn=\(sessdata == "" ? 64 : 80)", headers: headers) { respJson, isSuccess in
-                            if isSuccess {
-                                if !CheckBApiError(from: respJson) { return }
-                                videoLink = respJson["data"]["durl"][0]["url"].string!.replacingOccurrences(of: "\\u0026", with: "&")
-                                videoCID = cid
-                                videoBvid = videoDetails["BV"]!
-                                isVideoPlayerPresented = true
-                                isLoading = false
-                            }
+                    guard playbackSourceGeneration == generation else { return }
+                    guard isSuccess, CheckBApiError(from: respJson),
+                          let cid = respJson["data"]["pages"][pageIndex ?? 0]["cid"].int64 else {
+                        isLoading = false
+                        tipWithText("获取视频信息失败", symbol: "xmark.circle.fill")
+                        return
+                    }
+                    requestJSON("https://api.bilibili.com/x/player/playurl?bvid=\(videoDetails["BV"]!)&cid=\(cid)&qn=\(sessdata == "" ? 64 : 80)", headers: headers) { respJson, isSuccess in
+                        guard playbackSourceGeneration == generation else { return }
+                        guard isSuccess, CheckBApiError(from: respJson),
+                              let playURL = respJson["data"]["durl"][0]["url"].string,
+                              applyPlaybackSource(playURL, cid: cid) else {
+                            isLoading = false
+                            tipWithText("获取播放地址失败，请重试", symbol: "xmark.circle.fill")
+                            return
                         }
+                        isVideoPlayerPresented = true
+                        isLoading = false
                     }
                 }
             } else if videoGetterSource == "injahow" {
                 requestString("https://api.injahow.cn/bparse/?bv=\(videoDetails["BV"]!.dropFirst().dropFirst())&p=\((pageIndex ?? 0) + 1)&type=video&q=80&format=mp4&otype=url") { respStr, isSuccess in
-                    if isSuccess {
-                        videoLink = respStr
-                        videoBvid = videoDetails["BV"]!
-                        isVideoPlayerPresented = true
+                    guard playbackSourceGeneration == generation else { return }
+                    guard isSuccess, applyPlaybackSource(respStr) else {
                         isLoading = false
+                        tipWithText("获取播放地址失败，请重试", symbol: "xmark.circle.fill")
+                        return
                     }
+                    isVideoPlayerPresented = true
+                    isLoading = false
                 }
             }
         }

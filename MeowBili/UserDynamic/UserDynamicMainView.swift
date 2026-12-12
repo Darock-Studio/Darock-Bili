@@ -31,11 +31,16 @@ struct UserDynamicMainView: View {
     @State private var isSenderDetailsPresented = [Bool]()
     @State private var isLoaded = false
     @State private var nextLoadPage = 1
-    @State private var lastDynamicID = ""
     @State private var isLoadingNew = false
+    @State private var dynamicsGeneration = 0
+    @State private var didFailLoading = false
+    @State private var hasMore = true
+    @State private var offsetCursor = ""
+    @State private var loadedDynamicIDs = Set<String>()
     @State private var isDynamicSendPresented = false
     #if os(watchOS)
     @State private var isDynamicImagePresented = [[Bool]]()
+    @State private var isTextExpanded = [Bool]()
     #endif
     var body: some View {
         if sessdata != "" {
@@ -51,12 +56,12 @@ struct UserDynamicMainView: View {
                         .buttonStyle(.borderedProminent)
                         #endif
                         ForEach(0..<dynamics.count, id: \.self) { i in
-                            VStack {
+                            VStack(alignment: .leading, spacing: 6) {
                                 HStack {
                                     WebImage(url: URL(string: dynamics[i]["SenderPic"]! as! String + "@60w"))
                                         .resizable()
                                         .scaledToFit()
-                                        .frame(width: 30, height: 30)
+                                        .frame(width: 35, height: 35)
                                         .clipShape(Circle())
                                     VStack {
                                         HStack {
@@ -93,6 +98,12 @@ struct UserDynamicMainView: View {
                                     isSenderDetailsPresented[i] = true
                                 }
                                 if dynamics[i]["WithText"]! as! String != "" {
+                                    #if os(watchOS)
+                                    let text = dynamics[i]["WithText"]! as! String
+                                    if isTextExpanded.count > i {
+                                        WatchDynamicText(text: text, isExpanded: $isTextExpanded[i], dynamicDetails: dynamics[i])
+                                    }
+                                    #else
                                     NavigationLink(destination: { DynamicDetailView(dynamicDetails: dynamics[i]) }, label: {
                                         HStack {
                                             LinkDetectText(inputURL: Binding<String>(get: {
@@ -104,6 +115,7 @@ struct UserDynamicMainView: View {
                                         }
                                     })
                                     .buttonStyle(.plain)
+                                    #endif
                                 }
                                 if dynamics[i]["Type"]! as! BiliDynamicType == .draw {
                                     if let draws = dynamics[i]["Draws"] as? [[String: String]] {
@@ -112,7 +124,7 @@ struct UserDynamicMainView: View {
                                             ForEach(0..<draws.count, id: \.self) { j in
                                                 VStack {
                                                     NavigationLink(destination: { ImageViewerView(url: draws[j]["Src"]!) }) {
-                                                        WebImage(url: URL(string: draws[j]["Src"]!), options: [.progressiveLoad])
+                                                        WebImage(url: boundedImageURL(draws[j]["Src"] ?? "", width: 300), options: [.progressiveLoad, .scaleDownLargeImages])
                                                             .resizable()
                                                             .scaledToFit()
                                                             .cornerRadius(5)
@@ -121,17 +133,16 @@ struct UserDynamicMainView: View {
                                             }
                                         }
                                         #else
-                                        LazyVGrid(columns: [GridItem(.fixed(50)), GridItem(.fixed(50)), GridItem(.fixed(50))]) {
-                                            ForEach(0..<draws.count, id: \.self) { j in
-                                                if isDynamicImagePresented[i].count > j {
-                                                    WebImage(url: URL(string: draws[j]["Src"]! + "@60w_40h"), options: [.progressiveLoad])
-                                                        .cornerRadius(5)
-                                                        .onTapGesture {
-                                                            isDynamicImagePresented[i][j] = true
-                                                        }
-                                                        .navigationDestination(isPresented: $isDynamicImagePresented[i][j]) {
-                                                            ImageViewerView(url: draws[j]["Src"]!)
-                                                        }
+                                        if draws.count == 1 {
+                                            if !isDynamicImagePresented[i].isEmpty {
+                                                WatchDynamicLargePicture(url: draws[0]["Src"]!, isPresented: $isDynamicImagePresented[i][0])
+                                            }
+                                        } else {
+                                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                                                ForEach(0..<draws.count, id: \.self) { j in
+                                                    if isDynamicImagePresented[i].count > j {
+                                                        WatchDynamicThumb(url: draws[j]["Src"]!, isPresented: $isDynamicImagePresented[i][j], imageSpec: "@240w_240h_1c", side: 95, height: 95)
+                                                    }
                                                 }
                                             }
                                         }
@@ -139,7 +150,11 @@ struct UserDynamicMainView: View {
                                     }
                                 } else if dynamics[i]["Type"]! as! BiliDynamicType == .video {
                                     if let archive = dynamics[i]["Archive"] as? [String: String] {
+                                        #if os(watchOS)
+                                        VideoCard(archive, plain: true)
+                                        #else
                                         VideoCard(archive)
+                                        #endif
                                     }
                                 } else if dynamics[i]["Type"]! as! BiliDynamicType == .live {
                                     if let liveInfo = dynamics[i]["Live"] as? [String: String] {
@@ -237,7 +252,7 @@ struct UserDynamicMainView: View {
                                                                 ForEach(0..<draws.count, id: \.self) { j in
                                                                     VStack {
                                                                         NavigationLink(destination: { ImageViewerView(url: draws[j]["Src"]!) }) {
-                                                                            WebImage(url: URL(string: draws[j]["Src"]!), options: [.progressiveLoad])
+                                                                            WebImage(url: boundedImageURL(draws[j]["Src"] ?? "", width: 300), options: [.progressiveLoad, .scaleDownLargeImages])
                                                                                 .resizable()
                                                                                 .scaledToFit()
                                                                                 .cornerRadius(5)
@@ -249,14 +264,7 @@ struct UserDynamicMainView: View {
                                                             LazyVGrid(columns: [GridItem(.fixed(50)), GridItem(.fixed(50)), GridItem(.fixed(50))]) {
                                                                 ForEach(0..<draws.count, id: \.self) { j in
                                                                     if isDynamicImagePresented[i].count > j {
-                                                                        WebImage(url: URL(string: draws[j]["Src"]! + "@60w_40h"), options: [.progressiveLoad])
-                                                                            .cornerRadius(5)
-                                                                            .onTapGesture {
-                                                                                isDynamicImagePresented[i][j] = true
-                                                                            }
-                                                                            .navigationDestination(isPresented: $isDynamicImagePresented[i][j]) {
-                                                                                ImageViewerView(url: draws[j]["Src"]!)
-                                                                            }
+                                                                        WatchDynamicThumb(url: draws[j]["Src"]!, isPresented: $isDynamicImagePresented[i][j])
                                                                     }
                                                                 }
                                                             }
@@ -316,22 +324,50 @@ struct UserDynamicMainView: View {
                                         }
                                     }
                                 }
+                                #if !os(watchOS)
                                 Divider()
+                                #endif
+                                #if os(watchOS)
+                                WatchDynamicStats(likes: dynamics[i]["LikedCount"] as? String ?? "-1", comments: dynamics[i]["CommentCount"] as? String ?? "-1", isLiked: (dynamics[i]["IsLiked"] as? Bool) ?? false)
+                                Divider()
+                                #endif
                             }
                         }
-                        Button(action: {
-                            ContinueLoadDynamic()
-                        }, label: {
-                            if !isLoadingNew {
-                                Text("Home.more")
-                                    .font(.system(size: 18, weight: .bold))
-                            } else {
-                                ProgressView()
-                            }
-                        })
-                        .buttonStyle(.borderedProminent)
+                        if hasMore {
+                            Button(action: {
+                                ContinueLoadDynamic()
+                            }, label: {
+                                if !isLoadingNew {
+                                    Text("Home.more")
+                                        .bold()
+                                } else {
+                                    ProgressView()
+                                }
+                            })
+                            .disabled(isLoadingNew)
+                        }
                     } else {
-                        ProgressView()
+                        if didFailLoading {
+                            VStack(spacing: 8) {
+                                Text("动态加载失败")
+                                    .font(.system(size: 14))
+                                    .foregroundColor(.secondary)
+                                Button("重试") {
+                                    ContinueLoadDynamic()
+                                }
+                            }
+                        } else if isLoaded {
+                            VStack(spacing: 8) {
+                                Text("暂无动态")
+                                    .font(.system(size: 14))
+                                    .foregroundColor(.secondary)
+                                Button("重试") {
+                                    ContinueLoadDynamic()
+                                }
+                            }
+                        } else {
+                            ProgressView()
+                        }
                     }
                 }
                 #if !os(watchOS)
@@ -341,24 +377,21 @@ struct UserDynamicMainView: View {
             .navigationTitle("Moments")
             .navigationBarTitleDisplayMode(.large)
             .refreshable {
-                lastDynamicID = ""
-                dynamics.removeAll()
-                ContinueLoadDynamic()
+                resetDynamicList()
+                ContinueLoadDynamic(force: true)
             }
             .sheet(isPresented: $isDynamicSendPresented, content: { DynamicSendView() })
             .onAppear {
-                if !isLoaded {
+                if dynamics.isEmpty && !isLoadingNew {
                     ContinueLoadDynamic()
-                    isLoaded = true
                 }
             }
             #if os(watchOS)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button(action: {
-                        lastDynamicID = ""
-                        dynamics.removeAll()
-                        ContinueLoadDynamic()
+                        resetDynamicList()
+                        ContinueLoadDynamic(force: true)
                     }, label: {
                         Image(systemName: "arrow.clockwise")
                             .foregroundColor(.accentColor)
@@ -377,35 +410,111 @@ struct UserDynamicMainView: View {
         }
     }
     
-    func ContinueLoadDynamic() {
+    func resetDynamicList() {
+        dynamicsGeneration += 1
+        offsetCursor = ""
+        hasMore = true
+        isLoaded = false
+        nextLoadPage = 1
+        didFailLoading = false
+        dynamics.removeAll()
+        isSenderDetailsPresented.removeAll()
+        loadedDynamicIDs.removeAll()
+        #if os(watchOS)
+        isDynamicImagePresented.removeAll()
+        isTextExpanded.removeAll()
+        #endif
+    }
+
+    func ContinueLoadDynamic(retryCount: Int = 0, generation: Int? = nil, force: Bool = false) {
+        // A refresh invalidates every request issued before it, so only the
+        // newest request may mutate the list state, including delayed retries.
+        let requestGeneration = generation ?? dynamicsGeneration
+        guard requestGeneration == dynamicsGeneration else { return }
+        if !force {
+            guard !isLoadingNew else { return }
+        }
+        isLoadingNew = true
+        didFailLoading = false
         let headers: HTTPHeaders = [
             "cookie": "SESSDATA=\(sessdata);",
             "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         ]
-        requestJSON("https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all?type=all\({ () -> String in if lastDynamicID != "" { return "&offset=\(lastDynamicID)"; } else { return ""; }; }())&page=\(nextLoadPage)", headers: headers) { respJson, isSuccess in
-            if isSuccess {
+        var url = "https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all?type=all&page=\(nextLoadPage)"
+        if !offsetCursor.isEmpty,
+           let encodedOffset = offsetCursor.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+            url += "&offset=\(encodedOffset)"
+        }
+        requestJSON(url, headers: headers) { respJson, isSuccess in
+            DispatchQueue.main.async {
+                guard requestGeneration == dynamicsGeneration else { return }
+                let code = respJson["code"].int ?? -1
+                // The feed is rate limited, retry a few times before giving up.
+                if (!isSuccess || code == -352 || code == -412), retryCount < 3 {
+                    isLoadingNew = false
+                    let delay = 1.2 * Double(1 << retryCount)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                        ContinueLoadDynamic(retryCount: retryCount + 1, generation: requestGeneration)
+                    }
+                    return
+                }
+                isLoadingNew = false
+                guard isSuccess, CheckBApiError(from: respJson) else {
+                    didFailLoading = true
+                    return
+                }
                 debugPrint(respJson)
-                if !CheckBApiError(from: respJson) { return }
                 let items = respJson["data"]["items"]
-                var itemForCount = 0
                 for item in items {
+                    let dynamicID = item.1["id_str"].string ?? ""
+                    // Offset paging can overlap, skip the dynamics already on screen.
+                    guard !dynamicID.isEmpty, !loadedDynamicIDs.contains(dynamicID) else { continue }
+                    loadedDynamicIDs.insert(dynamicID)
                     isSenderDetailsPresented.append(false)
                     #if os(watchOS)
                     isDynamicImagePresented.append([])
+                    isTextExpanded.append(false)
                     #endif
+                    let itemForCount = dynamics.count
                     dynamics.append([
-                        "WithText": item.1["modules"]["module_dynamic"]["desc"]["text"].string ?? "",
+                        "WithText": { () -> String in
+                            let module = item.1["modules"]["module_dynamic"]
+                            let desc = module["desc"]["text"].string ?? ""
+                            if !desc.isEmpty { return desc }
+                            let major = module["major"]
+                            if major["type"].string == "MAJOR_TYPE_OPUS" {
+                                return major["opus"]["summary"]["text"].string ?? ""
+                            }
+                            if major["type"].string == "MAJOR_TYPE_ARTICLE" {
+                                return major["article"]["title"].string ?? ""
+                            }
+                            return ""
+                        }(),
                         "Type": BiliDynamicType(rawValue: item.1["type"].string ?? "DYNAMIC_TYPE_WORD") ?? .text,
                         "Draws": { () -> [[String: String]]? in
+                            let major = item.1["modules"]["module_dynamic"]["major"]
+                            // Newer image dynamics are returned as OPUS with the pictures under `major.opus`.
+                            if major["type"].string == "MAJOR_TYPE_OPUS" {
+                                var dTmp = [[String: String]]()
+                                for pic in major["opus"]["pics"] {
+                                    #if os(watchOS)
+                                    isDynamicImagePresented[itemForCount].append(false)
+                                    #endif
+                                    dTmp.append(["Src": pic.1["url"].string ?? ""])
+                                }
+                                return dTmp
+                            }
                             if BiliDynamicType(rawValue: item.1["type"].string ?? "DYNAMIC_TYPE_WORD") == .draw {
                                 var dTmp = [[String: String]]()
-                                for draw in item.1["modules"]["module_dynamic"]["major"]["draw"]["items"] {
+                                for draw in major["draw"]["items"] {
+                                    #if os(watchOS)
+                                    isDynamicImagePresented[itemForCount].append(false)
+                                    #endif
                                     dTmp.append(["Src": draw.1["src"].string ?? ""])
                                 }
                                 return dTmp
-                            } else {
-                                return nil
                             }
+                            return nil
                         }(),
                         "Archive": { () -> [String: String]? in
                             if BiliDynamicType(rawValue: item.1["type"].string ?? "DYNAMIC_TYPE_WORD") == .video {
@@ -432,12 +541,35 @@ struct UserDynamicMainView: View {
                             if BiliDynamicType(rawValue: item.1["type"].string ?? "DYNAMIC_TYPE_WORD") == .forward {
                                 let origData = item.1["orig"]
                                 return [
-                                    "WithText": origData["modules"]["module_dynamic"]["desc"]["text"].string ?? "",
+                                    "WithText": { () -> String in
+                                        let module = origData["modules"]["module_dynamic"]
+                                        let desc = module["desc"]["text"].string ?? ""
+                                        if !desc.isEmpty { return desc }
+                                        let major = module["major"]
+                                        if major["type"].string == "MAJOR_TYPE_OPUS" {
+                                            return major["opus"]["summary"]["text"].string ?? ""
+                                        }
+                                        if major["type"].string == "MAJOR_TYPE_ARTICLE" {
+                                            return major["article"]["title"].string ?? ""
+                                        }
+                                        return ""
+                                    }(),
                                     "Type": BiliDynamicType(rawValue: origData["type"].string ?? "DYNAMIC_TYPE_WORD") ?? .text,
                                     "Draws": { () -> [[String: String]]? in
+                                        let major = origData["modules"]["module_dynamic"]["major"]
+                                        if major["type"].string == "MAJOR_TYPE_OPUS" {
+                                            var dTmp = [[String: String]]()
+                                            for pic in major["opus"]["pics"] {
+                                                #if os(watchOS)
+                                                isDynamicImagePresented[itemForCount].append(false)
+                                                #endif
+                                                dTmp.append(["Src": pic.1["url"].string ?? ""])
+                                            }
+                                            return dTmp
+                                        }
                                         if BiliDynamicType(rawValue: origData["type"].string ?? "DYNAMIC_TYPE_WORD") == .draw {
                                             var dTmp = [[String: String]]()
-                                            for draw in origData["modules"]["module_dynamic"]["major"]["draw"]["items"] {
+                                            for draw in major["draw"]["items"] {
                                                 #if os(watchOS)
                                                 isDynamicImagePresented[itemForCount].append(false)
                                                 #endif
@@ -493,13 +625,15 @@ struct UserDynamicMainView: View {
                         "CommentCount": String(item.1["modules"]["module_stat"]["comment"]["count"].int ?? -1),
                         "DynamicID": item.1["id_str"].string ?? ""
                     ])
-                    itemForCount += 1
                 }
-                if let dynamicLast = dynamics.last {
-                    lastDynamicID = dynamicLast["DynamicID"] as! String
-                    nextLoadPage += 1
+                offsetCursor = respJson["data"]["offset"].string ?? ""
+                let hasMoreJson = respJson["data"]["has_more"]
+                hasMore = hasMoreJson.bool ?? hasMoreJson.int.map { $0 != 0 } ?? !offsetCursor.isEmpty
+                nextLoadPage += 1
+                isLoaded = true
+                if items.count == 0 {
+                    hasMore = false
                 }
-                isLoadingNew = false
             }
         }
     }
