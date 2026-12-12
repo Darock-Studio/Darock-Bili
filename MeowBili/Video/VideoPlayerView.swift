@@ -577,7 +577,7 @@ struct VideoPlayerView: View {
                     }
                     var previousTopDanmakuIndex: Int?
                     var previousBottomDanmakuIndex: Int?
-                    i = 1
+                    i = 0
                     while i < showDanmakus.count {
                         if let type = showDanmakus[i]["Type"], type == "5" || type == "4" {
                             let preIndex = type == "5" ? previousTopDanmakuIndex : previousBottomDanmakuIndex

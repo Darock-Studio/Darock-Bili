@@ -32,6 +32,7 @@ struct UserDynamicListView: View {
     @State private var dynamics = [[String: Any?]]()
     @State private var isLoaded = false
     @State private var isLoadingNew = false
+    @State private var dynamicsGeneration = 0
     @State private var didFailLoading = false
     @State private var hasMore = true
     @State private var offsetCursor = ""
@@ -68,7 +69,7 @@ struct UserDynamicListView: View {
                         if dynamics[i]["WithText"]! as! String != "" {
                             #if os(watchOS)
                             if isTextExpanded.count > i {
-                                WatchDynamicText(text: dynamics[i]["WithText"]! as! String, isExpanded: $isTextExpanded[i])
+                                WatchDynamicText(text: dynamics[i]["WithText"]! as! String, isExpanded: $isTextExpanded[i], dynamicDetails: dynamics[i])
                             }
                             #else
                             NavigationLink(destination: { DynamicDetailView(dynamicDetails: dynamics[i]) }, label: {
@@ -274,7 +275,7 @@ struct UserDynamicListView: View {
         .navigationBarTitleDisplayMode(.large)
         .refreshable {
             resetDynamicList()
-            ContinueLoadDynamic()
+            ContinueLoadDynamic(force: true)
         }
         .onAppear {
             if dynamics.isEmpty && !isLoadingNew {
@@ -311,6 +312,7 @@ struct UserDynamicListView: View {
     }
     
     func resetDynamicList() {
+        dynamicsGeneration += 1
         offsetCursor = ""
         hasMore = true
         isLoaded = false
@@ -324,15 +326,22 @@ struct UserDynamicListView: View {
         #endif
     }
     
-    func ContinueLoadDynamic(retryCount: Int = 0, waitCount: Int = 0) {
-        guard !isLoadingNew else { return }
+    func ContinueLoadDynamic(retryCount: Int = 0, waitCount: Int = 0, generation: Int? = nil, force: Bool = false) {
+        // A refresh invalidates every request issued before it, so only the
+        // newest request may mutate the list state, including delayed retries.
+        let requestGeneration = generation ?? dynamicsGeneration
+        guard requestGeneration == dynamicsGeneration else { return }
+        if !force {
+            guard !isLoadingNew else { return }
+        }
         // The device fingerprint is fetched when the app becomes active, wait for it instead of
         // sending a made-up buvid3 which the server quietly answers with an empty list.
         if globalBuvid3.isEmpty && waitCount < 10 {
             isLoadingNew = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                guard requestGeneration == dynamicsGeneration else { return }
                 isLoadingNew = false
-                ContinueLoadDynamic(retryCount: retryCount, waitCount: waitCount + 1)
+                ContinueLoadDynamic(retryCount: retryCount, waitCount: waitCount + 1, generation: requestGeneration)
             }
             return
         }
@@ -358,6 +367,7 @@ struct UserDynamicListView: View {
         biliWbiSign(parameters: parameters) { signed in
             guard let signed else {
                 DispatchQueue.main.async {
+                    guard requestGeneration == dynamicsGeneration else { return }
                     isLoadingNew = false
                     didFailLoading = true
                 }
@@ -365,13 +375,14 @@ struct UserDynamicListView: View {
             }
             requestJSON("https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/space?\(signed)", headers: headers) { respJson, isSuccess in
                 DispatchQueue.main.async {
+                    guard requestGeneration == dynamicsGeneration else { return }
                     let code = respJson["code"].int ?? -1
                     // The space feed is rate limited aggressively, retry a few times before giving up.
                     if (!isSuccess || code == -352 || code == -412), retryCount < 3 {
                         isLoadingNew = false
                         let delay = 1.2 * Double(1 << retryCount)
                         DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                            ContinueLoadDynamic(retryCount: retryCount + 1)
+                            ContinueLoadDynamic(retryCount: retryCount + 1, generation: requestGeneration)
                         }
                         return
                     }
@@ -387,7 +398,7 @@ struct UserDynamicListView: View {
                         didRetryEmptyPage = true
                         isLoadingNew = false
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                            ContinueLoadDynamic(retryCount: 0)
+                            ContinueLoadDynamic(retryCount: 0, generation: requestGeneration)
                         }
                         return
                     }
@@ -600,12 +611,13 @@ struct WatchDynamicText: View {
     var text: String
     @Binding var isExpanded: Bool
     var collapseLength: Int = 26
+    /// When provided, tapping the text body opens the dynamic detail page where the
+    /// comments live; the fold button stays a sibling so both hit targets work alone.
+    var dynamicDetails: [String: Any?]? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            LinkDetectText(inputURL: Binding<String>(get: { text }, set: { _ in }))
-                .font(.system(size: 15))
-                .lineLimit(isExpanded ? nil : 3)
-            if text.count > collapseLength {
+            textBody
+            if showFoldButton {
                 Button(action: {
                     withAnimation(.easeInOut(duration: 0.2)) {
                         isExpanded.toggle()
@@ -618,6 +630,30 @@ struct WatchDynamicText: View {
                 })
                 .buttonStyle(.plain)
             }
+        }
+    }
+
+    /// Only limit the lines when the fold button is offered; a short text that
+    /// happens to wrap past three lines (e.g. one character per line) must stay
+    /// fully visible instead of being cut without any way to expand it.
+    private var showFoldButton: Bool { text.count > collapseLength }
+
+    @ViewBuilder private var textBody: some View {
+        let lineLimit: Int? = isExpanded || !showFoldButton ? nil : 3
+        if let dynamicDetails {
+            NavigationLink(destination: { DynamicDetailView(dynamicDetails: dynamicDetails) }, label: {
+                HStack {
+                    LinkDetectText(inputURL: Binding<String>(get: { text }, set: { _ in }))
+                        .font(.system(size: 15))
+                        .lineLimit(lineLimit)
+                    Spacer()
+                }
+            })
+            .buttonStyle(.plain)
+        } else {
+            LinkDetectText(inputURL: Binding<String>(get: { text }, set: { _ in }))
+                .font(.system(size: 15))
+                .lineLimit(lineLimit)
         }
     }
 }

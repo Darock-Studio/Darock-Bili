@@ -32,6 +32,7 @@ struct UserDynamicMainView: View {
     @State private var isLoaded = false
     @State private var nextLoadPage = 1
     @State private var isLoadingNew = false
+    @State private var dynamicsGeneration = 0
     @State private var didFailLoading = false
     @State private var hasMore = true
     @State private var offsetCursor = ""
@@ -100,7 +101,7 @@ struct UserDynamicMainView: View {
                                     #if os(watchOS)
                                     let text = dynamics[i]["WithText"]! as! String
                                     if isTextExpanded.count > i {
-                                        WatchDynamicText(text: text, isExpanded: $isTextExpanded[i])
+                                        WatchDynamicText(text: text, isExpanded: $isTextExpanded[i], dynamicDetails: dynamics[i])
                                     }
                                     #else
                                     NavigationLink(destination: { DynamicDetailView(dynamicDetails: dynamics[i]) }, label: {
@@ -377,7 +378,7 @@ struct UserDynamicMainView: View {
             .navigationBarTitleDisplayMode(.large)
             .refreshable {
                 resetDynamicList()
-                ContinueLoadDynamic()
+                ContinueLoadDynamic(force: true)
             }
             .sheet(isPresented: $isDynamicSendPresented, content: { DynamicSendView() })
             .onAppear {
@@ -390,7 +391,7 @@ struct UserDynamicMainView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button(action: {
                         resetDynamicList()
-                        ContinueLoadDynamic()
+                        ContinueLoadDynamic(force: true)
                     }, label: {
                         Image(systemName: "arrow.clockwise")
                             .foregroundColor(.accentColor)
@@ -410,6 +411,7 @@ struct UserDynamicMainView: View {
     }
     
     func resetDynamicList() {
+        dynamicsGeneration += 1
         offsetCursor = ""
         hasMore = true
         isLoaded = false
@@ -424,8 +426,14 @@ struct UserDynamicMainView: View {
         #endif
     }
     
-    func ContinueLoadDynamic(retryCount: Int = 0) {
-        guard !isLoadingNew else { return }
+    func ContinueLoadDynamic(retryCount: Int = 0, generation: Int? = nil, force: Bool = false) {
+        // A refresh invalidates every request issued before it, so only the
+        // newest request may mutate the list state, including delayed retries.
+        let requestGeneration = generation ?? dynamicsGeneration
+        guard requestGeneration == dynamicsGeneration else { return }
+        if !force {
+            guard !isLoadingNew else { return }
+        }
         isLoadingNew = true
         didFailLoading = false
         let headers: HTTPHeaders = [
@@ -439,13 +447,14 @@ struct UserDynamicMainView: View {
         }
         requestJSON(url, headers: headers) { respJson, isSuccess in
             DispatchQueue.main.async {
+                guard requestGeneration == dynamicsGeneration else { return }
                 let code = respJson["code"].int ?? -1
                 // The feed is rate limited, retry a few times before giving up.
                 if (!isSuccess || code == -352 || code == -412), retryCount < 3 {
                     isLoadingNew = false
                     let delay = 1.2 * Double(1 << retryCount)
                     DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                        ContinueLoadDynamic(retryCount: retryCount + 1)
+                        ContinueLoadDynamic(retryCount: retryCount + 1, generation: requestGeneration)
                     }
                     return
                 }
