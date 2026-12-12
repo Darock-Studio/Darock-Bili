@@ -119,7 +119,9 @@ struct CommentsView: View {
                             }
                             if commentReplies[i].count != 0 {
                                 VStack {
-                                    ForEach(0...commentReplies[i].count - 1, id: \.self) { j in
+                                    // Preview at most two replies; a longer thread ends with a
+                                    // total-count jump line instead of the third reply.
+                                    ForEach(0..<(min(2, commentReplies[i].count)), id: \.self) { j in
                                         Button(action: {
                                             presentRepliesGoto = commentReplies[i][j]["Rpid"]!
                                             presentRepliesRootData = comments[i]
@@ -127,6 +129,36 @@ struct CommentsView: View {
                                         }, label: {
                                             HStack {
                                                 Text("\(Text(commentReplies[i][j]["Sender"]! + ":").foregroundColor(.blue)) \(commentReplies[i][j]["Text"]!)")
+                                                    .font(.system(size: 12))
+                                                    .lineLimit(1)
+                                                Spacer()
+                                            }
+                                        })
+                                        .buttonStyle(.plain)
+                                    }
+                                    let totalReplyCount = Int(comments[i]["ReplyCount"] ?? "") ?? commentReplies[i].count
+                                    if totalReplyCount > 3 {
+                                        Button(action: {
+                                            presentRepliesGoto = commentReplies[i][0]["Rpid"]!
+                                            presentRepliesRootData = comments[i]
+                                            isCommentRepliesPresented = true
+                                        }, label: {
+                                            HStack {
+                                                Text("共\(totalReplyCount)条回复 >")
+                                                    .font(.system(size: 12, weight: .semibold))
+                                                    .foregroundColor(.blue)
+                                                Spacer()
+                                            }
+                                        })
+                                        .buttonStyle(.plain)
+                                    } else if commentReplies[i].count > 2 {
+                                        Button(action: {
+                                            presentRepliesGoto = commentReplies[i][2]["Rpid"]!
+                                            presentRepliesRootData = comments[i]
+                                            isCommentRepliesPresented = true
+                                        }, label: {
+                                            HStack {
+                                                Text("\(Text(commentReplies[i][2]["Sender"]! + ":").foregroundColor(.blue)) \(commentReplies[i][2]["Text"]!)")
                                                     .font(.system(size: 12))
                                                     .lineLimit(1)
                                                 Spacer()
@@ -218,7 +250,13 @@ struct CommentsView: View {
 #if !os(watchOS)
             .padding(.horizontal)
 #endif
+            #if os(watchOS)
+            .navigationDestination(isPresented: $isCommentRepliesPresented, destination: {
+                CommentThreadView(avid: id, type: type, goto: presentRepliesGoto, rootData: presentRepliesRootData)
+            })
+            #else
             .sheet(isPresented: $isCommentRepliesPresented, content: { CommentRepliesView(avid: id, type: type, goto: $presentRepliesGoto, rootData: $presentRepliesRootData) })
+            #endif
         }
         .sheet(item: $presentImageItem) { url in
             ImageViewerView(url: url)
@@ -292,6 +330,7 @@ struct CommentsView: View {
                     let action: String = String(reply["action"].int ?? 0)
                     let rpid: String = reply["rpid_str"].string ?? "-1"
                     let like: String = String(reply["like"].int ?? -1)
+                    let replyCount: String = String(reply["rcount"].int ?? 0)
                     var data: [String: String] = ["Text": text,
                                                   "Sender": sender,
                                                   "SenderPic": senderPic,
@@ -300,6 +339,7 @@ struct CommentsView: View {
                                                   "UserAction": action,
                                                   "Rpid": rpid,
                                                   "Like": like,
+                                                  "ReplyCount": replyCount,
                                                   "Pictures": pictures.joined(separator: "|"),
                                                   "EmoteInfo": emoteInfo]
                     if isPinned {
@@ -505,6 +545,210 @@ struct CommentsView: View {
             .presentationDetents([.medium, .large], selection: $currentPresentationDetent)
         }
     }
+
+    #if os(watchOS)
+    /// Watch comment thread page: the root comment sits at the top and the replies
+    /// below carry an accent connector line marking the hierarchy. Replaces the
+    /// replies sheet on watch.
+    struct CommentThreadView: View {
+        var avid: String
+        var type: Int
+        var goto: String
+        @AppStorage("DedeUserID") private var dedeUserID = ""
+        @AppStorage("SESSDATA") private var sessdata = ""
+        @AppStorage("bili_jct") private var biliJct = ""
+        @State private var root: [String: String]
+        @State private var rootLikeState: String
+        @State private var replies = [[String: String]]()
+        @State private var isSenderDetailsPresented = [Bool]()
+        @State private var isRootSenderPresented = false
+        @State private var presentImageItem: String?
+
+        init(avid: String, type: Int, goto: String, rootData: [String: String]) {
+            self.avid = avid
+            self.type = type
+            self.goto = goto
+            _root = State(initialValue: rootData)
+            _rootLikeState = State(initialValue: rootData["UserAction"] ?? "0")
+        }
+
+        var body: some View {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                WebImage(url: boundedImageURL(root["SenderPic"] ?? "", width: 72, height: 72), options: [.progressiveLoad, .scaleDownLargeImages])
+                                    .resizable()
+                                    .frame(width: 35, height: 35)
+                                    .clipShape(Circle())
+                                VStack(alignment: .leading) {
+                                    Text(root["Sender"] ?? "")
+                                        .font(.system(size: 14, weight: .bold))
+                                        .lineLimit(1)
+                                    Text(root["IP"] ?? "")
+                                        .font(.system(size: 10))
+                                        .lineLimit(1)
+                                        .opacity(0.6)
+                                }
+                                Spacer()
+                            }
+                            .onTapGesture {
+                                isRootSenderPresented = true
+                            }
+                            HStack {
+                                Text(root["Text"] ?? "")
+                                    .font(.system(size: 16, weight: .bold))
+                                    .lineLimit((root["isFull"] ?? "false") == "true" ? 1000 : 8)
+                                Spacer()
+                            }
+                            .onTapGesture {
+                                root.updateValue((root["isFull"] ?? "false") == "true" ? "false" : "true", forKey: "isFull")
+                            }
+                            if !(root["Pictures"] ?? "").isEmpty {
+                                let picUrls = root["Pictures"]!.components(separatedBy: "|")
+                                ForEach(0..<picUrls.count, id: \.self) { i in
+                                    WebImage(url: boundedImageURL(picUrls[i], width: 240), options: [.progressiveLoad, .scaleDownLargeImages])
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(maxHeight: 100)
+                                        .clipped()
+                                        .cornerRadius(10)
+                                        .contentShape(RoundedRectangle(cornerRadius: 10))
+                                        .onTapGesture {
+                                            presentImageItem = picUrls[i]
+                                        }
+                                }
+                            }
+                            HStack {
+                                Label(root["Like"] ?? "0", systemImage: rootLikeState == "1" ? "hand.thumbsup.fill" : "hand.thumbsup")
+                                    .font(.system(size: 14))
+                                    .foregroundColor(rootLikeState == "1" ? Color(hex: 0xF889BA) : .white)
+                                    .lineLimit(1)
+                                    .opacity(rootLikeState == "1" ? 1 : 0.6)
+                                    .onTapGesture {
+                                        let headers: HTTPHeaders = [
+                                            "cookie": "SESSDATA=\(sessdata)",
+                                            "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                                        ]
+                                        AF.request("https://api.bilibili.com/x/v2/reply/action", method: .post, parameters: BiliCommentLike(type: type, oid: avid, rpid: Int64(root["Rpid"] ?? "0")!, action: rootLikeState == "1" ? 0 : 1, csrf: biliJct), headers: headers).response { _ in
+                                            rootLikeState = rootLikeState == "1" ? "0" : "1"
+                                        }
+                                    }
+                                Spacer()
+                            }
+                        }
+                        .padding(5)
+                        .navigationDestination(isPresented: $isRootSenderPresented, destination: { UserDetailView(uid: root["SenderID"] ?? "") })
+                        Divider()
+                        if replies.isEmpty {
+                            ProgressView()
+                                .padding(5)
+                        } else {
+                            // One continuous connector line runs alongside every reply row.
+                            HStack(alignment: .top, spacing: 8) {
+                                Rectangle()
+                                    .fill(Color.gray.opacity(0.5))
+                                    .frame(width: 2)
+                                    .padding(.top, 6)
+                                VStack(spacing: 0) {
+                                    ForEach(0...replies.count - 1, id: \.self) { i in
+                                        replyRow(i)
+                                            .id(replies[i]["Rpid"]!)
+                                    }
+                                }
+                            }
+                            .padding(.leading, 6)
+                        }
+                    }
+                    .padding(5)
+                    .onAppear {
+                        guard replies.isEmpty else { return }
+                        let headers: HTTPHeaders = [
+                            "cookie": "SESSDATA=\(sessdata);",
+                            "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                        ]
+                        requestJSON("https://api.bilibili.com/x/v2/reply/reply?type=\(type)&oid=\(avid)&root=\(root["Rpid"] ?? "0")", headers: headers) { respJson, isSuccess in
+                            DispatchQueue.main.async {
+                                guard isSuccess, CheckBApiError(from: respJson) else { return }
+                                for reply in respJson["data"]["replies"] {
+                                    isSenderDetailsPresented.append(false)
+                                    var emoteInfo = ""
+                                    for (emote, info) in reply.1["content"]["emote"].dictionaryValue {
+                                        emoteInfo += "|\(emote)::\(info["url"].stringValue)"
+                                    }
+                                    replies.append(["Text": reply.1["content"]["message"].string ?? "[加载失败]", "Sender": reply.1["member"]["uname"].string ?? "[加载失败]", "SenderPic": reply.1["member"]["avatar"].string ?? "E", "SenderID": String(reply.1["member"]["mid"].int ?? -1), "IP": reply.1["reply_control"]["location"].string ?? "", "UserAction": String(reply.1["action"].int ?? 0), "Rpid": reply.1["rpid_str"].string ?? "-1", "Like": String(reply.1["like"].int ?? -1), "EmoteInfo": emoteInfo])
+                                }
+                                if !goto.isEmpty {
+                                    proxy.scrollTo(goto, anchor: .top)
+                                }
+                            }
+                        }
+                    }
+                }
+                .navigationTitle("评论详情")
+            }
+            .sheet(item: $presentImageItem) { url in
+                ImageViewerView(url: url)
+            }
+        }
+
+        @ViewBuilder
+        func replyRow(_ i: Int) -> some View {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    WebImage(url: boundedImageURL(replies[i]["SenderPic"] ?? "", width: 72, height: 72), options: [.progressiveLoad, .scaleDownLargeImages])
+                        .resizable()
+                        .frame(width: 35, height: 35)
+                        .clipShape(Circle())
+                    VStack(alignment: .leading) {
+                        Text(replies[i]["Sender"]!)
+                            .font(.system(size: 14, weight: .bold))
+                            .lineLimit(1)
+                        Text(replies[i]["IP"]!)
+                            .font(.system(size: 10))
+                            .lineLimit(1)
+                            .opacity(0.6)
+                    }
+                    .navigationDestination(isPresented: $isSenderDetailsPresented[i], destination: { UserDetailView(uid: replies[i]["SenderID"]!) })
+                    Spacer()
+                }
+                .onTapGesture {
+                    isSenderDetailsPresented[i] = true
+                }
+                HStack {
+                    Text(replies[i]["Text"]!)
+                        .font(.system(size: 16, weight: .bold))
+                        .lineLimit((replies[i]["isFull"] ?? "false") == "true" ? 1000 : 8)
+                        .onTapGesture {
+                            replies[i].updateValue((replies[i]["isFull"] ?? "false") == "true" ? "false" : "true", forKey: "isFull")
+                        }
+                    Spacer()
+                }
+                HStack {
+                    Label(replies[i]["Like"]!, systemImage: replies[i]["UserAction"]! == "1" ? "hand.thumbsup.fill" : "hand.thumbsup")
+                        .font(.system(size: 14))
+                        .foregroundColor(replies[i]["UserAction"]! == "1" ? Color(hex: 0xF889BA) : .white)
+                        .lineLimit(1)
+                        .opacity(replies[i]["UserAction"]! == "1" ? 1 : 0.6)
+                        .onTapGesture {
+                            let headers: HTTPHeaders = [
+                                "cookie": "SESSDATA=\(sessdata)",
+                                "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                            ]
+                            AF.request("https://api.bilibili.com/x/v2/reply/action", method: .post, parameters: BiliCommentLike(type: type, oid: avid, rpid: Int64(replies[i]["Rpid"]!)!, action: replies[i]["UserAction"]! == "1" ? 0 : 1, csrf: biliJct), headers: headers).response { _ in
+                                replies[i]["UserAction"]! = replies[i]["UserAction"]! == "1" ? "0" : "1"
+                            }
+                        }
+                    Spacer()
+                }
+                Divider()
+            }
+            .padding(5)
+        }
+    }
+    #endif
+
     struct CommentSendView: View {
         var oid: String
         var type: Int
