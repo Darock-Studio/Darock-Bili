@@ -56,12 +56,12 @@ struct UserDynamicMainView: View {
                         .buttonStyle(.borderedProminent)
                         #endif
                         ForEach(0..<dynamics.count, id: \.self) { i in
-                            VStack {
+                            VStack(alignment: .leading, spacing: 6) {
                                 HStack {
                                     WebImage(url: URL(string: dynamics[i]["SenderPic"]! as! String + "@60w"))
                                         .resizable()
                                         .scaledToFit()
-                                        .frame(width: 30, height: 30)
+                                        .frame(width: 35, height: 35)
                                         .clipShape(Circle())
                                     VStack {
                                         HStack {
@@ -135,13 +135,13 @@ struct UserDynamicMainView: View {
                                         #else
                                         if draws.count == 1 {
                                             if !isDynamicImagePresented[i].isEmpty {
-                                                WatchDynamicHero(url: draws[0]["Src"]!, isPresented: $isDynamicImagePresented[i][0])
+                                                WatchDynamicLargePicture(url: draws[0]["Src"]!, isPresented: $isDynamicImagePresented[i][0])
                                             }
                                         } else {
                                             LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
                                                 ForEach(0..<draws.count, id: \.self) { j in
                                                     if isDynamicImagePresented[i].count > j {
-                                                        WatchDynamicThumb(url: draws[j]["Src"]!, isPresented: $isDynamicImagePresented[i][j], side: 80, height: 80)
+                                                        WatchDynamicThumb(url: draws[j]["Src"]!, isPresented: $isDynamicImagePresented[i][j], imageSpec: "@240w_240h_1c", side: 95, height: 95)
                                                     }
                                                 }
                                             }
@@ -327,10 +327,11 @@ struct UserDynamicMainView: View {
                                 #if !os(watchOS)
                                 Divider()
                                 #endif
+                                #if os(watchOS)
+                                WatchDynamicStats(likes: dynamics[i]["LikedCount"] as? String ?? "-1", comments: dynamics[i]["CommentCount"] as? String ?? "-1", isLiked: (dynamics[i]["IsLiked"] as? Bool) ?? false)
+                                Divider()
+                                #endif
                             }
-                            #if os(watchOS)
-                            .dynamicCard()
-                            #endif
                         }
                         if hasMore {
                             Button(action: {
@@ -338,12 +339,11 @@ struct UserDynamicMainView: View {
                             }, label: {
                                 if !isLoadingNew {
                                     Text("Home.more")
-                                        .font(.system(size: 18, weight: .bold))
+                                        .bold()
                                 } else {
                                     ProgressView()
                                 }
                             })
-                            .buttonStyle(.borderedProminent)
                             .disabled(isLoadingNew)
                         }
                     } else {
@@ -425,7 +425,7 @@ struct UserDynamicMainView: View {
         isTextExpanded.removeAll()
         #endif
     }
-    
+
     func ContinueLoadDynamic(retryCount: Int = 0, generation: Int? = nil, force: Bool = false) {
         // A refresh invalidates every request issued before it, so only the
         // newest request may mutate the list state, including delayed retries.

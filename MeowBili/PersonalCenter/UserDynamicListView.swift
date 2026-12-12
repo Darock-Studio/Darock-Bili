@@ -41,6 +41,7 @@ struct UserDynamicListView: View {
     #if os(watchOS)
     @State private var isDynamicImagePresented = [[Bool]]()
     @State private var isTextExpanded = [Bool]()
+    @State private var isSenderDetailsPresented = [Bool]()
     #endif
     var body: some View {
         WatchFixedScroll {
@@ -49,21 +50,36 @@ struct UserDynamicListView: View {
                     emptyStateView
                 }
                 ForEach(0..<dynamics.count, id: \.self) { i in
-                    VStack {
+                    VStack(alignment: .leading, spacing: 6) {
                         #if os(watchOS)
-                        HStack(spacing: 4) {
-                            if (dynamics[i]["TopTag"] as? String)?.isEmpty == false {
-                                Image(systemName: "pin.fill")
-                                    .font(.system(size: 9))
-                                    .foregroundColor(.accentColor)
-                                Text(dynamics[i]["TopTag"] as! String)
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundColor(.accentColor)
+                        HStack {
+                            WebImage(url: boundedImageURL(dynamics[i]["SenderPic"] as? String ?? "", width: 72, height: 72), options: [.progressiveLoad, .scaleDownLargeImages])
+                                .resizable()
+                                .frame(width: 35, height: 35)
+                                .clipShape(Circle())
+                            VStack(alignment: .leading) {
+                                Text(dynamics[i]["SenderName"] as? String ?? "")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .lineLimit(1)
+                                HStack(spacing: 4) {
+                                    if (dynamics[i]["TopTag"] as? String)?.isEmpty == false {
+                                        Image(systemName: "pin.fill")
+                                            .font(.system(size: 9))
+                                            .foregroundColor(.accentColor)
+                                        Text(dynamics[i]["TopTag"] as! String)
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundColor(.accentColor)
+                                    }
+                                    Text(dynamics[i]["SendTimeStr"]! as! String)
+                                        .font(.system(size: 10))
+                                        .opacity(0.6)
+                                }
                             }
-                            Text(dynamics[i]["SendTimeStr"]! as! String)
-                                .font(.system(size: 11))
-                                .foregroundColor(.secondary)
+                            .navigationDestination(isPresented: $isSenderDetailsPresented[i], destination: { UserDetailView(uid: dynamics[i]["SenderID"] as? String ?? "") })
                             Spacer()
+                        }
+                        .onTapGesture {
+                            isSenderDetailsPresented[i] = true
                         }
                         #endif
                         if dynamics[i]["WithText"]! as! String != "" {
@@ -102,13 +118,13 @@ struct UserDynamicListView: View {
                                 #else
                                 if draws.count == 1 {
                                     if !isDynamicImagePresented[i].isEmpty {
-                                        WatchDynamicHero(url: draws[0]["Src"]!, isPresented: $isDynamicImagePresented[i][0])
+                                        WatchDynamicLargePicture(url: draws[0]["Src"]!, isPresented: $isDynamicImagePresented[i][0])
                                     }
                                 } else {
                                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
                                         ForEach(0..<draws.count, id: \.self) { j in
                                             if isDynamicImagePresented[i].count > j {
-                                                WatchDynamicThumb(url: draws[j]["Src"]!, isPresented: $isDynamicImagePresented[i][j], side: 80, height: 80)
+                                                WatchDynamicThumb(url: draws[j]["Src"]!, isPresented: $isDynamicImagePresented[i][j], imageSpec: "@240w_240h_1c", side: 95, height: 95)
                                             }
                                         }
                                     }
@@ -185,7 +201,7 @@ struct UserDynamicListView: View {
                                                     #else
                                                     if draws.count == 1 {
                                                         if !isDynamicImagePresented[i].isEmpty {
-                                                            WatchDynamicHero(url: draws[0]["Src"]!, isPresented: $isDynamicImagePresented[i][0])
+                                                            WatchDynamicLargePicture(url: draws[0]["Src"]!, isPresented: $isDynamicImagePresented[i][0])
                                                         }
                                                     } else {
                                                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
@@ -248,10 +264,11 @@ struct UserDynamicListView: View {
                         #if !os(watchOS)
                         Divider()
                         #endif
+                        #if os(watchOS)
+                        WatchDynamicStats(likes: dynamics[i]["LikedCount"] as? String ?? "-1", comments: dynamics[i]["CommentCount"] as? String ?? "-1", isLiked: (dynamics[i]["IsLiked"] as? Bool) ?? false)
+                        Divider()
+                        #endif
                     }
-                    #if os(watchOS)
-                    .dynamicCard()
-                    #endif
                 }
             }
             if !dynamics.isEmpty && hasMore {
@@ -261,12 +278,11 @@ struct UserDynamicListView: View {
                     }, label: {
                         if !isLoadingNew {
                             Text("Home.more")
-                                .font(.system(size: 18, weight: .bold))
+                                .bold()
                         } else {
                             ProgressView()
                         }
                     })
-                    .buttonStyle(.borderedProminent)
                     .disabled(isLoadingNew)
                 }
             }
@@ -323,6 +339,7 @@ struct UserDynamicListView: View {
         #if os(watchOS)
         isDynamicImagePresented.removeAll()
         isTextExpanded.removeAll()
+        isSenderDetailsPresented.removeAll()
         #endif
     }
     
@@ -410,6 +427,7 @@ struct UserDynamicListView: View {
                         #if os(watchOS)
                         isDynamicImagePresented.append([])
                         isTextExpanded.append(false)
+                        isSenderDetailsPresented.append(false)
                         #endif
                         let itemForCount = dynamics.count
                         dynamics.append([
@@ -591,31 +609,16 @@ struct UserDynamicListView: View {
 }
 
 #if os(watchOS)
-extension View {
-    /// Card container shared by the watchOS dynamic feeds.
-    func dynamicCard() -> some View {
-        self
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color(white: 0.11))
-            )
-            .padding(.horizontal, 4)
-            .padding(.bottom, 10)
-    }
-}
-
 /// Three line preview used by the card layout, the button expands the text in place.
 struct WatchDynamicText: View {
     var text: String
     @Binding var isExpanded: Bool
-    var collapseLength: Int = 26
+    var collapseLength: Int = 38
     /// When provided, tapping the text body opens the dynamic detail page where the
     /// comments live; the fold button stays a sibling so both hit targets work alone.
     var dynamicDetails: [String: Any?]? = nil
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             textBody
             if showFoldButton {
                 Button(action: {
@@ -639,12 +642,12 @@ struct WatchDynamicText: View {
     private var showFoldButton: Bool { text.count > collapseLength }
 
     @ViewBuilder private var textBody: some View {
-        let lineLimit: Int? = isExpanded || !showFoldButton ? nil : 3
+        let lineLimit: Int? = isExpanded || !showFoldButton ? nil : 4
         if let dynamicDetails {
             NavigationLink(destination: { DynamicDetailView(dynamicDetails: dynamicDetails) }, label: {
                 HStack {
                     LinkDetectText(inputURL: Binding<String>(get: { text }, set: { _ in }))
-                        .font(.system(size: 15))
+                        .font(.system(size: 16, weight: .bold))
                         .lineLimit(lineLimit)
                     Spacer()
                 }
@@ -652,7 +655,7 @@ struct WatchDynamicText: View {
             .buttonStyle(.plain)
         } else {
             LinkDetectText(inputURL: Binding<String>(get: { text }, set: { _ in }))
-                .font(.system(size: 15))
+                .font(.system(size: 16, weight: .bold))
                 .lineLimit(lineLimit)
         }
     }
@@ -663,13 +666,15 @@ struct WatchDynamicText: View {
 struct WatchDynamicThumb: View {
     var url: String
     @Binding var isPresented: Bool
+    /// CDN resize spec matching the rendered size, e.g. square grids need a square crop.
+    var imageSpec: String = "@60w_40h"
     var side: CGFloat = 50
     var height: CGFloat? = nil
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 5)
                 .fill(Color(hex: 0x3D3D3D))
-            WebImage(url: URL(string: url + "@60w_40h"), options: [.progressiveLoad])
+            WebImage(url: URL(string: url + imageSpec), options: [.progressiveLoad])
                 .resizable()
                 .scaledToFill()
         }
@@ -684,26 +689,51 @@ struct WatchDynamicThumb: View {
     }
 }
 
-/// Full width 16:9 preview used by the card layout for a single picture post.
-struct WatchDynamicHero: View {
+/// Single picture that keeps its aspect ratio within the comment-style 100pt
+/// height cap; taller sources are letterboxed on the gray placeholder.
+struct WatchDynamicLargePicture: View {
     var url: String
     @Binding var isPresented: Bool
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 12)
+            RoundedRectangle(cornerRadius: 10)
                 .fill(Color(hex: 0x3D3D3D))
-            WebImage(url: URL(string: url + "@400w_225h_1c"), options: [.progressiveLoad, .scaleDownLargeImages])
+            WebImage(url: boundedImageURL(url, width: 240), options: [.progressiveLoad, .scaleDownLargeImages])
                 .resizable()
                 .scaledToFill()
         }
-        .aspectRatio(16.0 / 9.0, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .contentShape(RoundedRectangle(cornerRadius: 12))
+        .frame(height: 100)
+        .frame(maxWidth: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .contentShape(RoundedRectangle(cornerRadius: 10))
         .onTapGesture {
             isPresented = true
         }
         .navigationDestination(isPresented: $isPresented) {
             ImageViewerView(url: url)
+        }
+    }
+}
+
+/// Comment-style engagement footer: likes and comment count only, the share
+/// count is dropped on watch.
+struct WatchDynamicStats: View {
+    var likes: String
+    var comments: String
+    var isLiked: Bool
+    var body: some View {
+        HStack(spacing: 10) {
+            Label(likes, systemImage: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                .font(.system(size: 14))
+                .foregroundColor(isLiked ? Color(hex: 0xF889BA) : .white)
+                .lineLimit(1)
+                .opacity(isLiked ? 1 : 0.6)
+            Label(comments, systemImage: "bubble")
+                .font(.system(size: 14))
+                .foregroundColor(.white)
+                .lineLimit(1)
+                .opacity(0.6)
+            Spacer()
         }
     }
 }
