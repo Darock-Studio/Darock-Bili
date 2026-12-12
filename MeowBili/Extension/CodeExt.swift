@@ -183,7 +183,33 @@ func biliWbiSign(paramEncoded: String, completion: @escaping (String?) -> Void) 
     biliWbiSign(parameters: parameters, completion: completion)
 }
 
+private let wbiKeyCacheLock = NSLock()
+private var wbiKeyCache: (imgKey: String, subKey: String, fetchedAt: Date)?
+
+/// WBI keys are valid for a whole day, reusing them avoids a `nav` round trip per request and
+/// keeps consecutive signed requests from looking like a burst to the risk control.
+private func cachedWbiKeys() -> (imgKey: String, subKey: String)? {
+    wbiKeyCacheLock.lock()
+    defer { wbiKeyCacheLock.unlock() }
+    guard let cache = wbiKeyCache, Date().timeIntervalSince(cache.fetchedAt) < 600 else { return nil }
+    return (cache.imgKey, cache.subKey)
+}
+
+private func storeWbiKeys(imgKey: String, subKey: String) {
+    wbiKeyCacheLock.lock()
+    wbiKeyCache = (imgKey, subKey, Date())
+    wbiKeyCacheLock.unlock()
+}
+
 func biliWbiSign(parameters: [String: String], completion: @escaping (String?) -> Void) {
+    if let keys = cachedWbiKeys(),
+       let query = biliWbiSignedQuery(parameters: parameters,
+                                      imgKey: keys.imgKey,
+                                      subKey: keys.subKey,
+                                      timestamp: Int(Date().timeIntervalSince1970.rounded())) {
+        completion(query)
+        return
+    }
     let headers: HTTPHeaders = [
         "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         "Referer": "https://www.bilibili.com/"
@@ -195,6 +221,8 @@ func biliWbiSign(parameters: [String: String], completion: @escaping (String?) -
             completion(nil)
             return
         }
+        storeWbiKeys(imgKey: imgURL.deletingPathExtension().lastPathComponent,
+                     subKey: subURL.deletingPathExtension().lastPathComponent)
         completion(biliWbiSignedQuery(
             parameters: parameters,
             imgKey: imgURL.deletingPathExtension().lastPathComponent,

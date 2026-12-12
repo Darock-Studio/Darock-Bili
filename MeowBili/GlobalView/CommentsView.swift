@@ -40,10 +40,11 @@ struct CommentsView: View {
     @State private var commentReplies = [[[String: String]]]()
     @State private var nowPage = 1
     @State private var isSenderDetailsPresented = [Bool]()
-    @State private var isLoaded = false
     @State private var isSendCommentPresented = false
     @State private var isNoMore = false
     @State private var isLoadingPage = false
+    @State private var didFailLoading = false
+    @State private var loadedRpid = Set<String>()
     @State private var presentRepliesGoto = ""
     @State private var presentRepliesRootData = [String: String]()
     @State private var isCommentRepliesPresented = false
@@ -188,8 +189,6 @@ struct CommentsView: View {
                     }
                     if !isNoMore {
                         Button(action: {
-                            guard !isLoadingPage else { return }
-                            nowPage += 1
                             ContinueLoadComment()
                         }, label: {
                             Text("Home.more")
@@ -200,7 +199,16 @@ struct CommentsView: View {
 #endif
                     }
                 } else {
-                    if isNoMore {
+                    if didFailLoading {
+                        VStack(spacing: 8) {
+                            Text("评论加载失败")
+                                .font(.system(size: 14))
+                                .foregroundColor(.secondary)
+                            Button("重试") {
+                                ContinueLoadComment()
+                            }
+                        }
+                    } else if isNoMore {
                         Text("什么都木有")
                     } else {
                         ProgressView()
@@ -226,9 +234,8 @@ struct CommentsView: View {
             }
         }
         .onAppear {
-            if !isLoaded {
+            if comments.isEmpty && !isLoadingPage {
                 ContinueLoadComment()
-                isLoaded = true
             }
         }
         .onDisappear {
@@ -242,6 +249,7 @@ struct CommentsView: View {
     func ContinueLoadComment() {
         guard !isLoadingPage else { return }
         isLoadingPage = true
+        didFailLoading = false
         if Int(oid) == nil, type == 1 {
             id = String(bv2av(bvid: oid))
         } else {
@@ -252,63 +260,105 @@ struct CommentsView: View {
             "cookie": "SESSDATA=\(sessdata);",
             "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         ]
-        requestJSON("https://api.bilibili.com/x/v2/reply?type=\(type)&oid=\(id)&sort=1&ps=20&pn=\(nowPage)", headers: headers) { respJson, isSuccess in
-            if isSuccess {
-                DispatchQueue.main.async {
-                    defer { isLoadingPage = false }
-                    debugPrint(respJson)
-                    if !CheckBApiError(from: respJson) { return }
-                    let replies = respJson["data"]["replies"]
-                    if replies.count == 0 {
-                        isNoMore = true
-                        return
+        let requestedPage = nowPage
+        requestJSON("https://api.bilibili.com/x/v2/reply?type=\(type)&oid=\(id)&sort=1&ps=20&pn=\(requestedPage)", headers: headers) { respJson, isSuccess in
+            DispatchQueue.main.async {
+                isLoadingPage = false
+                guard isSuccess, CheckBApiError(from: respJson) else {
+                    if requestedPage == 1 {
+                        didFailLoading = true
                     }
-                    var calNum = 0
-                    for reply in replies {
-                        isSenderDetailsPresented.append(false)
-                        let repliesInComment = reply.1["replies"]
-                        commentReplies.append([])
-                        for sigReply in repliesInComment {
-                            commentReplies[calNum].append(["Text": sigReply.1["content"]["message"].string ?? "[加载失败]", "Sender": sigReply.1["member"]["uname"].string ?? "[加载失败]", "SenderPic": sigReply.1["member"]["avatar"].string ?? "E", "SenderID": sigReply.1["member"]["mid"].string ?? "E", "IP": sigReply.1["reply_control"]["location"].string ?? "", "UserAction": String(sigReply.1["action"].int ?? 0), "Rpid": String(sigReply.1["rpid"].int ?? -1), "Like": String(sigReply.1["like"].int ?? -1)])
-                        }
-                        let text = reply.1["content"]["message"].string ?? "[加载失败]"
-                        var pictures = [String]()
-                        for pic in reply.1["content"]["pictures"].arrayValue {
-                            pictures.append(pic["img_src"].string ?? "[加载失败]")
-                        }
-                        var emoteInfo = ""
-                        for (emote, info) in reply.1["content"]["emote"].dictionaryValue {
-                            emoteInfo += "|\(emote)::\(info["url"].stringValue)"
-                        }
-                        comments.append(["Text": text, "Sender": reply.1["member"]["uname"].string ?? "[加载失败]", "SenderPic": reply.1["member"]["avatar"].string ?? "E", "SenderID": reply.1["member"]["mid"].string ?? "E", "IP": reply.1["reply_control"]["location"].string ?? "", "UserAction": String(reply.1["action"].int ?? 0), "Rpid": reply.1["rpid_str"].string ?? "-1", "Like": String(reply.1["like"].int ?? -1), "Pictures": pictures.joined(separator: "|"), "EmoteInfo": emoteInfo])
-                        calNum += 1
-                    }
-                    // Pinned comment
-                    if nowPage == 1 && respJson["data"]["upper"]["top"].null == nil {
-                        let reply = respJson["data"]["upper"]["top"]
-                        isSenderDetailsPresented.insert(false, at: 0)
-                        let repliesInComment = reply["replies"]
-                        commentReplies.insert([], at: 0)
-                        for sigReply in repliesInComment {
-                            commentReplies[0].append(["Text": sigReply.1["content"]["message"].string ?? "[加载失败]", "Sender": sigReply.1["member"]["uname"].string ?? "[加载失败]", "SenderPic": sigReply.1["member"]["avatar"].string ?? "E", "SenderID": sigReply.1["member"]["mid"].string ?? "E", "IP": sigReply.1["reply_control"]["location"].string ?? "", "UserAction": String(sigReply.1["action"].int ?? 0), "Rpid": String(sigReply.1["rpid"].int ?? -1), "Like": String(sigReply.1["like"].int ?? -1)])
-                        }
-                        let text = reply["content"]["message"].string ?? "[加载失败]"
-                        var pictures = [String]()
-                        for pic in reply["content"]["pictures"].arrayValue {
-                            pictures.append(pic["img_src"].string ?? "[加载失败]")
-                        }
-                        var emoteInfo = ""
-                        for (emote, info) in reply["content"]["emote"].dictionaryValue {
-                            emoteInfo += "|\(emote)::\(info["url"].stringValue)"
-                        }
-                        comments.insert(["Text": text, "Sender": reply["member"]["uname"].string ?? "[加载失败]", "SenderPic": reply["member"]["avatar"].string ?? "E", "SenderID": reply["member"]["mid"].string ?? "E", "IP": reply["reply_control"]["location"].string ?? "", "UserAction": String(reply["action"].int ?? 0), "Rpid": reply["rpid_str"].string ?? "-1", "Like": String(reply["like"].int ?? -1), "Pictures": pictures.joined(separator: "|"), "EmoteInfo": emoteInfo, "IsPinned": "true"], at: 0)
-                    }
+                    Logger().error("There is an error when request comments from Bilibili server")
+                    return
                 }
-            } else {
-                DispatchQueue.main.async {
-                    isLoadingPage = false
+                let repliesJson = respJson["data"]["replies"]
+                let pageSize = max(respJson["data"]["page"]["size"].int ?? 20, 1)
+                let totalCount = respJson["data"]["page"]["count"].int ?? -1
+
+                func makeComment(from reply: JSON, isPinned: Bool) -> [String: String] {
+                    var pictures = [String]()
+                    for pic in reply["content"]["pictures"].arrayValue {
+                        pictures.append(pic["img_src"].string ?? "[加载失败]")
+                    }
+                    var emoteInfo = ""
+                    for (emote, info) in reply["content"]["emote"].dictionaryValue {
+                        emoteInfo += "|\(emote)::\(info["url"].stringValue)"
+                    }
+                    let text: String = reply["content"]["message"].string ?? "[加载失败]"
+                    let sender: String = reply["member"]["uname"].string ?? "[加载失败]"
+                    let senderPic: String = reply["member"]["avatar"].string ?? "E"
+                    let senderID: String = reply["member"]["mid"].string ?? "E"
+                    let location: String = reply["reply_control"]["location"].string ?? ""
+                    let action: String = String(reply["action"].int ?? 0)
+                    let rpid: String = reply["rpid_str"].string ?? "-1"
+                    let like: String = String(reply["like"].int ?? -1)
+                    var data: [String: String] = ["Text": text,
+                                                  "Sender": sender,
+                                                  "SenderPic": senderPic,
+                                                  "SenderID": senderID,
+                                                  "IP": location,
+                                                  "UserAction": action,
+                                                  "Rpid": rpid,
+                                                  "Like": like,
+                                                  "Pictures": pictures.joined(separator: "|"),
+                                                  "EmoteInfo": emoteInfo]
+                    if isPinned {
+                        data.updateValue("true", forKey: "IsPinned")
+                    }
+                    return data
                 }
-                Logger().error("There is an error when request comments from Bilibili server")
+                func makeReplies(from reply: JSON) -> [[String: String]] {
+                    var replies = [[String: String]]()
+                    for sigReply in reply["replies"] {
+                        let text: String = sigReply.1["content"]["message"].string ?? "[加载失败]"
+                        let sender: String = sigReply.1["member"]["uname"].string ?? "[加载失败]"
+                        let senderPic: String = sigReply.1["member"]["avatar"].string ?? "E"
+                        let senderID: String = sigReply.1["member"]["mid"].string ?? "E"
+                        let location: String = sigReply.1["reply_control"]["location"].string ?? ""
+                        let action: String = String(sigReply.1["action"].int ?? 0)
+                        let rpid: String = String(sigReply.1["rpid"].int ?? -1)
+                        let like: String = String(sigReply.1["like"].int ?? -1)
+                        replies.append(["Text": text,
+                                        "Sender": sender,
+                                        "SenderPic": senderPic,
+                                        "SenderID": senderID,
+                                        "IP": location,
+                                        "UserAction": action,
+                                        "Rpid": rpid,
+                                        "Like": like])
+                    }
+                    return replies
+                }
+
+                var newComments = [[String: String]]()
+                var newReplies = [[[String: String]]]()
+                var newPresentation = [Bool]()
+                // The pinned comment is also included in `data.replies`, keep only the pinned copy.
+                let pinnedComment: JSON? = requestedPage == 1 && respJson["data"]["upper"]["top"].null == nil
+                    ? respJson["data"]["upper"]["top"] : nil
+                let pinnedRpid = pinnedComment?["rpid_str"].string ?? ""
+                for reply in repliesJson {
+                    let rpid = reply.1["rpid_str"].string ?? "-1"
+                    // The same reply can be returned again when new comments shift the pages.
+                    guard !loadedRpid.contains(rpid), rpid != pinnedRpid else { continue }
+                    loadedRpid.insert(rpid)
+                    newComments.append(makeComment(from: reply.1, isPinned: false))
+                    newReplies.append(makeReplies(from: reply.1))
+                    newPresentation.append(false)
+                }
+                if let pinnedComment {
+                    loadedRpid.insert(pinnedRpid)
+                    newComments.insert(makeComment(from: pinnedComment, isPinned: true), at: 0)
+                    newReplies.insert(makeReplies(from: pinnedComment), at: 0)
+                    newPresentation.insert(false, at: 0)
+                }
+                comments.append(contentsOf: newComments)
+                commentReplies.append(contentsOf: newReplies)
+                isSenderDetailsPresented.append(contentsOf: newPresentation)
+                nowPage = requestedPage + 1
+                if repliesJson.count == 0 || (totalCount > 0 && requestedPage * pageSize >= totalCount) {
+                    isNoMore = true
+                }
             }
         }
     }

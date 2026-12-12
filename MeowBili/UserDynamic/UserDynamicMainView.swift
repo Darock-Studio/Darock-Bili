@@ -31,8 +31,11 @@ struct UserDynamicMainView: View {
     @State private var isSenderDetailsPresented = [Bool]()
     @State private var isLoaded = false
     @State private var nextLoadPage = 1
-    @State private var lastDynamicID = ""
     @State private var isLoadingNew = false
+    @State private var didFailLoading = false
+    @State private var hasMore = true
+    @State private var offsetCursor = ""
+    @State private var loadedDynamicIDs = Set<String>()
     @State private var isDynamicSendPresented = false
     #if os(watchOS)
     @State private var isDynamicImagePresented = [[Bool]]()
@@ -319,19 +322,42 @@ struct UserDynamicMainView: View {
                                 Divider()
                             }
                         }
-                        Button(action: {
-                            ContinueLoadDynamic()
-                        }, label: {
-                            if !isLoadingNew {
-                                Text("Home.more")
-                                    .font(.system(size: 18, weight: .bold))
-                            } else {
-                                ProgressView()
-                            }
-                        })
-                        .buttonStyle(.borderedProminent)
+                        if hasMore {
+                            Button(action: {
+                                ContinueLoadDynamic()
+                            }, label: {
+                                if !isLoadingNew {
+                                    Text("Home.more")
+                                        .font(.system(size: 18, weight: .bold))
+                                } else {
+                                    ProgressView()
+                                }
+                            })
+                            .buttonStyle(.borderedProminent)
+                            .disabled(isLoadingNew)
+                        }
                     } else {
-                        ProgressView()
+                        if didFailLoading {
+                            VStack(spacing: 8) {
+                                Text("动态加载失败")
+                                    .font(.system(size: 14))
+                                    .foregroundColor(.secondary)
+                                Button("重试") {
+                                    ContinueLoadDynamic()
+                                }
+                            }
+                        } else if isLoaded {
+                            VStack(spacing: 8) {
+                                Text("暂无动态")
+                                    .font(.system(size: 14))
+                                    .foregroundColor(.secondary)
+                                Button("重试") {
+                                    ContinueLoadDynamic()
+                                }
+                            }
+                        } else {
+                            ProgressView()
+                        }
                     }
                 }
                 #if !os(watchOS)
@@ -341,23 +367,20 @@ struct UserDynamicMainView: View {
             .navigationTitle("Moments")
             .navigationBarTitleDisplayMode(.large)
             .refreshable {
-                lastDynamicID = ""
-                dynamics.removeAll()
+                resetDynamicList()
                 ContinueLoadDynamic()
             }
             .sheet(isPresented: $isDynamicSendPresented, content: { DynamicSendView() })
             .onAppear {
-                if !isLoaded {
+                if dynamics.isEmpty && !isLoadingNew {
                     ContinueLoadDynamic()
-                    isLoaded = true
                 }
             }
             #if os(watchOS)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button(action: {
-                        lastDynamicID = ""
-                        dynamics.removeAll()
+                        resetDynamicList()
                         ContinueLoadDynamic()
                     }, label: {
                         Image(systemName: "arrow.clockwise")
@@ -377,22 +400,62 @@ struct UserDynamicMainView: View {
         }
     }
     
-    func ContinueLoadDynamic() {
+    func resetDynamicList() {
+        offsetCursor = ""
+        hasMore = true
+        isLoaded = false
+        nextLoadPage = 1
+        didFailLoading = false
+        dynamics.removeAll()
+        isSenderDetailsPresented.removeAll()
+        loadedDynamicIDs.removeAll()
+        #if os(watchOS)
+        isDynamicImagePresented.removeAll()
+        #endif
+    }
+    
+    func ContinueLoadDynamic(retryCount: Int = 0) {
+        guard !isLoadingNew else { return }
+        isLoadingNew = true
+        didFailLoading = false
         let headers: HTTPHeaders = [
             "cookie": "SESSDATA=\(sessdata);",
             "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         ]
-        requestJSON("https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all?type=all\({ () -> String in if lastDynamicID != "" { return "&offset=\(lastDynamicID)"; } else { return ""; }; }())&page=\(nextLoadPage)", headers: headers) { respJson, isSuccess in
-            if isSuccess {
+        var url = "https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all?type=all&page=\(nextLoadPage)"
+        if !offsetCursor.isEmpty,
+           let encodedOffset = offsetCursor.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+            url += "&offset=\(encodedOffset)"
+        }
+        requestJSON(url, headers: headers) { respJson, isSuccess in
+            DispatchQueue.main.async {
+                let code = respJson["code"].int ?? -1
+                // The feed is rate limited, retry a few times before giving up.
+                if (!isSuccess || code == -352 || code == -412), retryCount < 3 {
+                    isLoadingNew = false
+                    let delay = 1.2 * Double(1 << retryCount)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                        ContinueLoadDynamic(retryCount: retryCount + 1)
+                    }
+                    return
+                }
+                isLoadingNew = false
+                guard isSuccess, CheckBApiError(from: respJson) else {
+                    didFailLoading = true
+                    return
+                }
                 debugPrint(respJson)
-                if !CheckBApiError(from: respJson) { return }
                 let items = respJson["data"]["items"]
-                var itemForCount = 0
                 for item in items {
+                    let dynamicID = item.1["id_str"].string ?? ""
+                    // Offset paging can overlap, skip the dynamics already on screen.
+                    guard !dynamicID.isEmpty, !loadedDynamicIDs.contains(dynamicID) else { continue }
+                    loadedDynamicIDs.insert(dynamicID)
                     isSenderDetailsPresented.append(false)
                     #if os(watchOS)
                     isDynamicImagePresented.append([])
                     #endif
+                    let itemForCount = dynamics.count
                     dynamics.append([
                         "WithText": item.1["modules"]["module_dynamic"]["desc"]["text"].string ?? "",
                         "Type": BiliDynamicType(rawValue: item.1["type"].string ?? "DYNAMIC_TYPE_WORD") ?? .text,
@@ -493,13 +556,15 @@ struct UserDynamicMainView: View {
                         "CommentCount": String(item.1["modules"]["module_stat"]["comment"]["count"].int ?? -1),
                         "DynamicID": item.1["id_str"].string ?? ""
                     ])
-                    itemForCount += 1
                 }
-                if let dynamicLast = dynamics.last {
-                    lastDynamicID = dynamicLast["DynamicID"] as! String
-                    nextLoadPage += 1
+                offsetCursor = respJson["data"]["offset"].string ?? ""
+                let hasMoreJson = respJson["data"]["has_more"]
+                hasMore = hasMoreJson.bool ?? hasMoreJson.int.map { $0 != 0 } ?? !offsetCursor.isEmpty
+                nextLoadPage += 1
+                isLoaded = true
+                if items.count == 0 {
+                    hasMore = false
                 }
-                isLoadingNew = false
             }
         }
     }

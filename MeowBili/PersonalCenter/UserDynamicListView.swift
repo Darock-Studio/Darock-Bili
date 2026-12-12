@@ -28,16 +28,46 @@ struct UserDynamicListView: View {
     @AppStorage("DedeUserID__ckMd5") private var dedeUserID__ckMd5 = ""
     @AppStorage("SESSDATA") private var sessdata = ""
     @AppStorage("bili_jct") private var biliJct = ""
+    @AppStorage("CachedBiliTicket") private var cachedBiliTicket = ""
     @State private var dynamics = [[String: Any?]]()
     @State private var isLoaded = false
-    @State private var lastDynamicID = ""
     @State private var isLoadingNew = false
+    @State private var didFailLoading = false
+    @State private var hasMore = true
+    @State private var offsetCursor = ""
+    @State private var loadedDynamicIDs = Set<String>()
+    @State private var didRetryEmptyPage = false
     #if os(watchOS)
     @State private var isDynamicImagePresented = [[Bool]]()
     #endif
     var body: some View {
         WatchFixedScroll {
             Section {
+                if dynamics.isEmpty {
+                    if isLoadingNew {
+                        ProgressView()
+                    } else if didFailLoading {
+                        VStack(spacing: 8) {
+                            Text("动态加载失败")
+                                .font(.system(size: 14))
+                                .foregroundColor(.secondary)
+                            Button("重试") {
+                                ContinueLoadDynamic()
+                            }
+                        }
+                    } else if isLoaded {
+                        VStack(spacing: 8) {
+                            Text("暂无动态")
+                                .font(.system(size: 14))
+                                .foregroundColor(.secondary)
+                            Button("重试") {
+                                ContinueLoadDynamic()
+                            }
+                        }
+                    } else {
+                        ProgressView()
+                    }
+                }
                 ForEach(0..<dynamics.count, id: \.self) { i in
                     VStack {
                         if dynamics[i]["WithText"]! as! String != "" {
@@ -210,157 +240,236 @@ struct UserDynamicListView: View {
                     }
                 }
             }
-            Section {
-                Button(action: {
-                    ContinueLoadDynamic()
-                }, label: {
-                    if !isLoadingNew {
-                        Text("Home.more")
-                            .font(.system(size: 18, weight: .bold))
-                    } else {
-                        ProgressView()
-                    }
-                })
-                .buttonStyle(.borderedProminent)
+            if !dynamics.isEmpty && hasMore {
+                Section {
+                    Button(action: {
+                        ContinueLoadDynamic()
+                    }, label: {
+                        if !isLoadingNew {
+                            Text("Home.more")
+                                .font(.system(size: 18, weight: .bold))
+                        } else {
+                            ProgressView()
+                        }
+                    })
+                    .buttonStyle(.borderedProminent)
+                    .disabled(isLoadingNew)
+                }
             }
         }
         .navigationTitle("Moments")
         .navigationBarTitleDisplayMode(.large)
         .refreshable {
-            lastDynamicID = ""
-            dynamics.removeAll()
+            resetDynamicList()
             ContinueLoadDynamic()
         }
         .onAppear {
-            if !isLoaded {
+            if dynamics.isEmpty && !isLoadingNew {
                 ContinueLoadDynamic()
-                isLoaded = true
             }
         }
     }
     
-    func ContinueLoadDynamic() {
+    func resetDynamicList() {
+        offsetCursor = ""
+        hasMore = true
+        isLoaded = false
+        didFailLoading = false
+        dynamics.removeAll()
+        loadedDynamicIDs.removeAll()
+        didRetryEmptyPage = false
+        #if os(watchOS)
+        isDynamicImagePresented.removeAll()
+        #endif
+    }
+    
+    func ContinueLoadDynamic(retryCount: Int = 0, waitCount: Int = 0) {
+        guard !isLoadingNew else { return }
+        // The device fingerprint is fetched when the app becomes active, wait for it instead of
+        // sending a made-up buvid3 which the server quietly answers with an empty list.
+        if globalBuvid3.isEmpty && waitCount < 10 {
+            isLoadingNew = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                isLoadingNew = false
+                ContinueLoadDynamic(retryCount: retryCount, waitCount: waitCount + 1)
+            }
+            return
+        }
+        isLoadingNew = true
+        didFailLoading = false
+        let buvid3 = globalBuvid3.isEmpty ? UuidInfoc.gen() : globalBuvid3
+        let buvid4 = globalBuvid4.isEmpty ? "buvid4-failed-1" : globalBuvid4
         let headers: HTTPHeaders = [
-            "cookie": "SESSDATA=\(sessdata);",
-            "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+            "cookie": "SESSDATA=\(sessdata); buvid_fp=e651c1a382430ea93631e09474e0b395; buvid3=\(buvid3); buvid4=\(buvid4); b_nut=\(Date.now.timeStamp); _uuid=\(UuidInfoc.gen()); bili_ticket=\(cachedBiliTicket)",
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15",
+            "Referer": "https://space.bilibili.com/\(uid)/dynamic",
+            "Origin": "https://space.bilibili.com"
         ]
-        requestJSON("https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/space?host_mid=\(uid)\({ () -> String in if lastDynamicID != "" { return "&offset=\(lastDynamicID)"; } else { return ""; }; }())", headers: headers) { respJson, isSuccess in
-            if isSuccess {
-                debugPrint(respJson)
-                if !CheckBApiError(from: respJson) { return }
-                let items = respJson["data"]["items"]
-                var itemForCount = 0
-                for item in items {
-                    #if os(watchOS)
-                    isDynamicImagePresented.append([])
-                    #endif
-                    dynamics.append([
-                        "WithText": item.1["modules"]["module_dynamic"]["desc"]["text"].string ?? "",
-                        "Type": BiliDynamicType(rawValue: item.1["type"].string ?? "DYNAMIC_TYPE_WORD") ?? .text,
-                        "Draws": { () -> [[String: String]]? in
-                            if BiliDynamicType(rawValue: item.1["type"].string ?? "DYNAMIC_TYPE_WORD") == .draw {
-                                var dTmp = [[String: String]]()
-                                for draw in item.1["modules"]["module_dynamic"]["major"]["draw"]["items"] {
-                                    #if os(watchOS)
-                                    isDynamicImagePresented[itemForCount].append(false)
-                                    #endif
-                                    dTmp.append(["Src": draw.1["src"].string ?? ""])
-                                }
-                                return dTmp
-                            } else {
-                                return nil
-                            }
-                        }(),
-                        "Archive": { () -> [String: String]? in
-                            if BiliDynamicType(rawValue: item.1["type"].string ?? "DYNAMIC_TYPE_WORD") == .video {
-                                let archive = item.1["modules"]["module_dynamic"]["major"]["archive"]
-                                return ["Pic": archive["cover"].string ?? "", "Title": archive["title"].string ?? "", "BV": archive["bvid"].string ?? "", "UP": item.1["modules"]["module_author"]["name"].string ?? "", "View": archive["stat"]["play"].string ?? "-1", "Danmaku": archive["stat"]["danmaku"].string ?? "-1"]
-                            } else {
-                                return nil
-                            }
-                        }(),
-                        "Live": { () -> [String: String]? in
-                            if BiliDynamicType(rawValue: item.1["type"].string ?? "DYNAMIC_TYPE_WORD") == .live {
-                                do {
-                                    let liveContentJson = try JSON(data: (item.1["modules"]["module_dynamic"]["major"]["live_rcmd"]["content"].string ?? "").data(using: .utf8) ?? Data())
-                                    debugPrint(liveContentJson)
-                                    return ["Cover": liveContentJson["live_play_info"]["cover"].string ?? "", "Title": liveContentJson["live_play_info"]["title"].string ?? "", "ID": String(liveContentJson["live_play_info"]["room_id"].int ?? 0), "Type": liveContentJson["live_play_info"]["area_name"].string ?? "", "ViewStr": liveContentJson["live_play_info"]["watched_show"]["text_large"].string ?? "-1"]
-                                } catch {
+        var parameters = ["host_mid": uid,
+                          "features": "itemOpusStyle",
+                          "platform": "web",
+                          "timezone_offset": "-480"]
+        // The first page must not carry an empty `offset`, the server treats it as an invalid cursor.
+        if !offsetCursor.isEmpty {
+            parameters["offset"] = offsetCursor
+        }
+        // The space feed now requires a WBI signature, otherwise it answers -412/-352.
+        biliWbiSign(parameters: parameters) { signed in
+            guard let signed else {
+                DispatchQueue.main.async {
+                    isLoadingNew = false
+                    didFailLoading = true
+                }
+                return
+            }
+            requestJSON("https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/space?\(signed)", headers: headers) { respJson, isSuccess in
+                DispatchQueue.main.async {
+                    let code = respJson["code"].int ?? -1
+                    // The space feed is rate limited aggressively, retry a few times before giving up.
+                    if (!isSuccess || code == -352 || code == -412), retryCount < 3 {
+                        isLoadingNew = false
+                        let delay = 1.2 * Double(1 << retryCount)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                            ContinueLoadDynamic(retryCount: retryCount + 1)
+                        }
+                        return
+                    }
+                    isLoadingNew = false
+                    guard isSuccess, CheckBApiError(from: respJson) else {
+                        didFailLoading = true
+                        return
+                    }
+                    debugPrint(respJson)
+                    let items = respJson["data"]["items"]
+                    // Risk control sometimes answers an empty first page with code 0, retry once.
+                    if items.count == 0 && dynamics.isEmpty && !didRetryEmptyPage {
+                        didRetryEmptyPage = true
+                        isLoadingNew = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                            ContinueLoadDynamic(retryCount: 0)
+                        }
+                        return
+                    }
+                    for item in items {
+                        let dynamicID = item.1["id_str"].string ?? ""
+                        // Offset paging can overlap, skip the dynamics already on screen.
+                        guard !dynamicID.isEmpty, !loadedDynamicIDs.contains(dynamicID) else { continue }
+                        loadedDynamicIDs.insert(dynamicID)
+                        #if os(watchOS)
+                        isDynamicImagePresented.append([])
+                        #endif
+                        let itemForCount = dynamics.count
+                        dynamics.append([
+                            "WithText": item.1["modules"]["module_dynamic"]["desc"]["text"].string ?? "",
+                            "Type": BiliDynamicType(rawValue: item.1["type"].string ?? "DYNAMIC_TYPE_WORD") ?? .text,
+                            "Draws": { () -> [[String: String]]? in
+                                if BiliDynamicType(rawValue: item.1["type"].string ?? "DYNAMIC_TYPE_WORD") == .draw {
+                                    var dTmp = [[String: String]]()
+                                    for draw in item.1["modules"]["module_dynamic"]["major"]["draw"]["items"] {
+                                        #if os(watchOS)
+                                        isDynamicImagePresented[itemForCount].append(false)
+                                        #endif
+                                        dTmp.append(["Src": draw.1["src"].string ?? ""])
+                                    }
+                                    return dTmp
+                                } else {
                                     return nil
                                 }
-                            } else {
-                                return nil
-                            }
-                        }(),
-                        "Forward": { () -> [String: Any?]? in
-                            if BiliDynamicType(rawValue: item.1["type"].string ?? "DYNAMIC_TYPE_WORD") == .forward {
-                                let origData = item.1["orig"]
-                                return [
-                                    "WithText": origData["modules"]["module_dynamic"]["desc"]["text"].string ?? "",
-                                    "Type": BiliDynamicType(rawValue: origData["type"].string ?? "DYNAMIC_TYPE_WORD") ?? .text,
-                                    "Draws": { () -> [[String: String]]? in
-                                        if BiliDynamicType(rawValue: origData["type"].string ?? "DYNAMIC_TYPE_WORD") == .draw {
-                                            var dTmp = [[String: String]]()
-                                            for draw in origData["modules"]["module_dynamic"]["major"]["draw"]["items"] {
-                                                #if os(watchOS)
-                                                isDynamicImagePresented[itemForCount].append(false)
-                                                #endif
-                                                dTmp.append(["Src": draw.1["src"].string ?? ""])
-                                            }
-                                            return dTmp
-                                        } else {
-                                            return nil
-                                        }
-                                    }(),
-                                    "Archive": { () -> [String: String]? in
-                                        if BiliDynamicType(rawValue: origData["type"].string ?? "DYNAMIC_TYPE_WORD") == .video {
-                                            let archive = origData["modules"]["module_dynamic"]["major"]["archive"]
-                                            return ["Pic": archive["cover"].string ?? "", "Title": archive["title"].string ?? "", "BV": archive["bvid"].string ?? "", "UP": origData["modules"]["module_author"]["name"].string ?? "", "View": archive["stat"]["play"].string ?? "-1", "Danmaku": archive["stat"]["danmaku"].string ?? "-1"]
-                                        } else {
-                                            return nil
-                                        }
-                                    }(),
-                                    "Live": { () -> [String: String]? in
-                                        if BiliDynamicType(rawValue: origData["type"].string ?? "DYNAMIC_TYPE_WORD") == .live {
-                                            do {
-                                                let liveContentJson = try JSON(data: (origData["modules"]["module_dynamic"]["major"]["live_rcmd"]["content"].string ?? "").data(using: .utf8) ?? Data())
-                                                debugPrint(liveContentJson)
-                                                return ["Cover": liveContentJson["live_play_info"]["cover"].string ?? "", "Title": liveContentJson["live_play_info"]["title"].string ?? "", "ID": String(liveContentJson["live_play_info"]["room_id"].int ?? 0), "Type": liveContentJson["live_play_info"]["area_name"].string ?? "", "ViewStr": liveContentJson["live_play_info"]["watched_show"]["text_large"].string ?? "-1"]
-                                            } catch {
+                            }(),
+                            "Archive": { () -> [String: String]? in
+                                if BiliDynamicType(rawValue: item.1["type"].string ?? "DYNAMIC_TYPE_WORD") == .video {
+                                    let archive = item.1["modules"]["module_dynamic"]["major"]["archive"]
+                                    return ["Pic": archive["cover"].string ?? "", "Title": archive["title"].string ?? "", "BV": archive["bvid"].string ?? "", "UP": item.1["modules"]["module_author"]["name"].string ?? "", "View": archive["stat"]["play"].string ?? "-1", "Danmaku": archive["stat"]["danmaku"].string ?? "-1"]
+                                } else {
+                                    return nil
+                                }
+                            }(),
+                            "Live": { () -> [String: String]? in
+                                if BiliDynamicType(rawValue: item.1["type"].string ?? "DYNAMIC_TYPE_WORD") == .live {
+                                    do {
+                                        let liveContentJson = try JSON(data: (item.1["modules"]["module_dynamic"]["major"]["live_rcmd"]["content"].string ?? "").data(using: .utf8) ?? Data())
+                                        debugPrint(liveContentJson)
+                                        return ["Cover": liveContentJson["live_play_info"]["cover"].string ?? "", "Title": liveContentJson["live_play_info"]["title"].string ?? "", "ID": String(liveContentJson["live_play_info"]["room_id"].int ?? 0), "Type": liveContentJson["live_play_info"]["area_name"].string ?? "", "ViewStr": liveContentJson["live_play_info"]["watched_show"]["text_large"].string ?? "-1"]
+                                    } catch {
+                                        return nil
+                                    }
+                                } else {
+                                    return nil
+                                }
+                            }(),
+                            "Forward": { () -> [String: Any?]? in
+                                if BiliDynamicType(rawValue: item.1["type"].string ?? "DYNAMIC_TYPE_WORD") == .forward {
+                                    let origData = item.1["orig"]
+                                    return [
+                                        "WithText": origData["modules"]["module_dynamic"]["desc"]["text"].string ?? "",
+                                        "Type": BiliDynamicType(rawValue: origData["type"].string ?? "DYNAMIC_TYPE_WORD") ?? .text,
+                                        "Draws": { () -> [[String: String]]? in
+                                            if BiliDynamicType(rawValue: origData["type"].string ?? "DYNAMIC_TYPE_WORD") == .draw {
+                                                var dTmp = [[String: String]]()
+                                                for draw in origData["modules"]["module_dynamic"]["major"]["draw"]["items"] {
+                                                    #if os(watchOS)
+                                                    isDynamicImagePresented[itemForCount].append(false)
+                                                    #endif
+                                                    dTmp.append(["Src": draw.1["src"].string ?? ""])
+                                                }
+                                                return dTmp
+                                            } else {
                                                 return nil
                                             }
-                                        } else {
-                                            return nil
-                                        }
-                                    }(),
-                                    "SenderPic": origData["modules"]["module_author"]["face"].string ?? "",
-                                    "SenderName": origData["modules"]["module_author"]["name"].string ?? "",
-                                    "SenderID": String(origData["modules"]["module_author"]["mid"].int ?? 0),
-                                    "SendTimeStr": origData["modules"]["module_author"]["pub_time"].string ?? "0000/00/00",
-                                    "SharedCount": String(origData["modules"]["module_stat"]["forward"]["count"].int ?? -1),
-                                    "LikedCount": String(origData["modules"]["module_stat"]["like"]["count"].int ?? -1),
-                                    "IsLiked": origData["modules"]["module_stat"]["like"]["status"].bool ?? false,
-                                    "CommentCount": String(origData["modules"]["module_stat"]["comment"]["count"].int ?? -1),
-                                    "DynamicID": origData["id_str"].string ?? ""
-                                ]
-                            } else {
-                                return nil
-                            }
-                        }(),
-                        "SenderPic": item.1["modules"]["module_author"]["face"].string ?? "",
-                        "SenderName": item.1["modules"]["module_author"]["name"].string ?? "",
-                        "SenderID": String(item.1["modules"]["module_author"]["mid"].int ?? 0),
-                        "SendTimeStr": item.1["modules"]["module_author"]["pub_time"].string ?? "0000/00/00",
-                        "SharedCount": String(item.1["modules"]["module_stat"]["forward"]["count"].int ?? -1),
-                        "LikedCount": String(item.1["modules"]["module_stat"]["like"]["count"].int ?? -1),
-                        "IsLiked": item.1["modules"]["module_stat"]["like"]["status"].bool ?? false,
-                        "CommentCount": String(item.1["modules"]["module_stat"]["comment"]["count"].int ?? -1),
-                        "DynamicID": item.1["id_str"].string ?? ""
-                    ])
-                    itemForCount += 1
+                                        }(),
+                                        "Archive": { () -> [String: String]? in
+                                            if BiliDynamicType(rawValue: origData["type"].string ?? "DYNAMIC_TYPE_WORD") == .video {
+                                                let archive = origData["modules"]["module_dynamic"]["major"]["archive"]
+                                                return ["Pic": archive["cover"].string ?? "", "Title": archive["title"].string ?? "", "BV": archive["bvid"].string ?? "", "UP": origData["modules"]["module_author"]["name"].string ?? "", "View": archive["stat"]["play"].string ?? "-1", "Danmaku": archive["stat"]["danmaku"].string ?? "-1"]
+                                            } else {
+                                                return nil
+                                            }
+                                        }(),
+                                        "Live": { () -> [String: String]? in
+                                            if BiliDynamicType(rawValue: origData["type"].string ?? "DYNAMIC_TYPE_WORD") == .live {
+                                                do {
+                                                    let liveContentJson = try JSON(data: (origData["modules"]["module_dynamic"]["major"]["live_rcmd"]["content"].string ?? "").data(using: .utf8) ?? Data())
+                                                    debugPrint(liveContentJson)
+                                                    return ["Cover": liveContentJson["live_play_info"]["cover"].string ?? "", "Title": liveContentJson["live_play_info"]["title"].string ?? "", "ID": String(liveContentJson["live_play_info"]["room_id"].int ?? 0), "Type": liveContentJson["live_play_info"]["area_name"].string ?? "", "ViewStr": liveContentJson["live_play_info"]["watched_show"]["text_large"].string ?? "-1"]
+                                                } catch {
+                                                    return nil
+                                                }
+                                            } else {
+                                                return nil
+                                            }
+                                        }(),
+                                        "SenderPic": origData["modules"]["module_author"]["face"].string ?? "",
+                                        "SenderName": origData["modules"]["module_author"]["name"].string ?? "",
+                                        "SenderID": String(origData["modules"]["module_author"]["mid"].int ?? 0),
+                                        "SendTimeStr": origData["modules"]["module_author"]["pub_time"].string ?? "0000/00/00",
+                                        "SharedCount": String(origData["modules"]["module_stat"]["forward"]["count"].int ?? -1),
+                                        "LikedCount": String(origData["modules"]["module_stat"]["like"]["count"].int ?? -1),
+                                        "IsLiked": origData["modules"]["module_stat"]["like"]["status"].bool ?? false,
+                                        "CommentCount": String(origData["modules"]["module_stat"]["comment"]["count"].int ?? -1),
+                                        "DynamicID": origData["id_str"].string ?? ""
+                                    ]
+                                } else {
+                                    return nil
+                                }
+                            }(),
+                            "SenderPic": item.1["modules"]["module_author"]["face"].string ?? "",
+                            "SenderName": item.1["modules"]["module_author"]["name"].string ?? "",
+                            "SenderID": String(item.1["modules"]["module_author"]["mid"].int ?? 0),
+                            "SendTimeStr": item.1["modules"]["module_author"]["pub_time"].string ?? "0000/00/00",
+                            "SharedCount": String(item.1["modules"]["module_stat"]["forward"]["count"].int ?? -1),
+                            "LikedCount": String(item.1["modules"]["module_stat"]["like"]["count"].int ?? -1),
+                            "IsLiked": item.1["modules"]["module_stat"]["like"]["status"].bool ?? false,
+                            "CommentCount": String(item.1["modules"]["module_stat"]["comment"]["count"].int ?? -1),
+                            "DynamicID": item.1["id_str"].string ?? ""
+                        ])
+                    }
+                    offsetCursor = respJson["data"]["offset"].string ?? ""
+                    hasMore = respJson["data"]["has_more"].bool ?? !offsetCursor.isEmpty
+                    isLoaded = true
+                    if items.count == 0 {
+                        hasMore = false
+                    }
                 }
-                lastDynamicID = dynamics.last?["DynamicID"] as! String
-                isLoadingNew = false
             }
         }
     }
