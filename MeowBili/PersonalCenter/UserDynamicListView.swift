@@ -39,6 +39,7 @@ struct UserDynamicListView: View {
     @State private var didRetryEmptyPage = false
     #if os(watchOS)
     @State private var isDynamicImagePresented = [[Bool]]()
+    @State private var isTextExpanded = [Bool]()
     #endif
     var body: some View {
         WatchFixedScroll {
@@ -48,7 +49,28 @@ struct UserDynamicListView: View {
                 }
                 ForEach(0..<dynamics.count, id: \.self) { i in
                     VStack {
+                        #if os(watchOS)
+                        HStack(spacing: 4) {
+                            if (dynamics[i]["TopTag"] as? String)?.isEmpty == false {
+                                Image(systemName: "pin.fill")
+                                    .font(.system(size: 9))
+                                    .foregroundColor(.accentColor)
+                                Text(dynamics[i]["TopTag"] as! String)
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundColor(.accentColor)
+                            }
+                            Text(dynamics[i]["SendTimeStr"]! as! String)
+                                .font(.system(size: 11))
+                                .foregroundColor(.secondary)
+                            Spacer()
+                        }
+                        #endif
                         if dynamics[i]["WithText"]! as! String != "" {
+                            #if os(watchOS)
+                            if isTextExpanded.count > i {
+                                WatchDynamicText(text: dynamics[i]["WithText"]! as! String, isExpanded: $isTextExpanded[i])
+                            }
+                            #else
                             NavigationLink(destination: { DynamicDetailView(dynamicDetails: dynamics[i]) }, label: {
                                 HStack {
                                     LinkDetectText(inputURL: Binding<String>(get: {
@@ -59,6 +81,7 @@ struct UserDynamicListView: View {
                                 }
                             })
                             .buttonStyle(.plain)
+                            #endif
                         }
                         if dynamics[i]["Type"]! as! BiliDynamicType == .draw {
                             if let draws = dynamics[i]["Draws"] as? [[String: String]] {
@@ -76,10 +99,16 @@ struct UserDynamicListView: View {
                                     }
                                 }
                                 #else
-                                LazyVGrid(columns: [GridItem(.fixed(50)), GridItem(.fixed(50)), GridItem(.fixed(50))]) {
-                                    ForEach(0..<draws.count, id: \.self) { j in
-                                        if isDynamicImagePresented[i].count > j {
-                                            WatchDynamicThumb(url: draws[j]["Src"]!, isPresented: $isDynamicImagePresented[i][j])
+                                if draws.count == 1 {
+                                    if !isDynamicImagePresented[i].isEmpty {
+                                        WatchDynamicHero(url: draws[0]["Src"]!, isPresented: $isDynamicImagePresented[i][0])
+                                    }
+                                } else {
+                                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                                        ForEach(0..<draws.count, id: \.self) { j in
+                                            if isDynamicImagePresented[i].count > j {
+                                                WatchDynamicThumb(url: draws[j]["Src"]!, isPresented: $isDynamicImagePresented[i][j], side: 80, height: 80)
+                                            }
                                         }
                                     }
                                 }
@@ -87,7 +116,11 @@ struct UserDynamicListView: View {
                             }
                         } else if dynamics[i]["Type"]! as! BiliDynamicType == .video {
                             if let archive = dynamics[i]["Archive"] as? [String: String] {
+                                #if os(watchOS)
+                                VideoCard(archive, plain: true)
+                                #else
                                 VideoCard(archive)
+                                #endif
                             }
                         } else if dynamics[i]["Type"]! as! BiliDynamicType == .live {
                             if let liveInfo = dynamics[i]["Live"] as? [String: String] {
@@ -149,10 +182,16 @@ struct UserDynamicListView: View {
                                                         }
                                                     }
                                                     #else
-                                                    LazyVGrid(columns: [GridItem(.fixed(50)), GridItem(.fixed(50)), GridItem(.fixed(50))]) {
-                                                        ForEach(0..<draws.count, id: \.self) { j in
-                                                            if isDynamicImagePresented[i].count > j {
-                                                                WatchDynamicThumb(url: draws[j]["Src"]!, isPresented: $isDynamicImagePresented[i][j])
+                                                    if draws.count == 1 {
+                                                        if !isDynamicImagePresented[i].isEmpty {
+                                                            WatchDynamicHero(url: draws[0]["Src"]!, isPresented: $isDynamicImagePresented[i][0])
+                                                        }
+                                                    } else {
+                                                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                                                            ForEach(0..<draws.count, id: \.self) { j in
+                                                                if isDynamicImagePresented[i].count > j {
+                                                                    WatchDynamicThumb(url: draws[j]["Src"]!, isPresented: $isDynamicImagePresented[i][j], side: 80, height: 80)
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -160,8 +199,13 @@ struct UserDynamicListView: View {
                                                 }
                                             } else if orig["Type"]! as! BiliDynamicType == .video {
                                                 if let archive = orig["Archive"] as? [String: String] {
+                                                    #if os(watchOS)
+                                                    VideoCard(archive, plain: true)
+                                                        .disabled(true)
+                                                    #else
                                                     VideoCard(archive)
                                                         .disabled(true)
+                                                    #endif
                                                 }
                                             } else if orig["Type"]! as! BiliDynamicType == .live {
                                                 if let liveInfo = orig["Live"] as? [String: String] {
@@ -200,8 +244,13 @@ struct UserDynamicListView: View {
                                 }
                             }
                         }
+                        #if !os(watchOS)
                         Divider()
+                        #endif
                     }
+                    #if os(watchOS)
+                    .dynamicCard()
+                    #endif
                 }
             }
             if !dynamics.isEmpty && hasMore {
@@ -271,6 +320,7 @@ struct UserDynamicListView: View {
         didRetryEmptyPage = false
         #if os(watchOS)
         isDynamicImagePresented.removeAll()
+        isTextExpanded.removeAll()
         #endif
     }
     
@@ -348,6 +398,7 @@ struct UserDynamicListView: View {
                         loadedDynamicIDs.insert(dynamicID)
                         #if os(watchOS)
                         isDynamicImagePresented.append([])
+                        isTextExpanded.append(false)
                         #endif
                         let itemForCount = dynamics.count
                         dynamics.append([
@@ -493,6 +544,7 @@ struct UserDynamicListView: View {
                             "SenderName": item.1["modules"]["module_author"]["name"].string ?? "",
                             "SenderID": String(item.1["modules"]["module_author"]["mid"].int ?? 0),
                             "SendTimeStr": item.1["modules"]["module_author"]["pub_time"].string ?? "0000/00/00",
+                            "TopTag": item.1["modules"]["module_tag"]["text"].string ?? "",
                             "SharedCount": String(item.1["modules"]["module_stat"]["forward"]["count"].int ?? -1),
                             "LikedCount": String(item.1["modules"]["module_stat"]["like"]["count"].int ?? -1),
                             "IsLiked": item.1["modules"]["module_stat"]["like"]["status"].bool ?? false,
@@ -512,25 +564,71 @@ struct UserDynamicListView: View {
     }
     @ViewBuilder
     func WatchFixedScroll(@ViewBuilder _ content: () -> some View) -> some View {
-        #if os(watchOS)
-        content()
-        #else
         ScrollView {
             LazyVStack {
                 content()
             }
+            #if !os(watchOS)
             .padding()
+            #endif
         }
+        #if os(watchOS)
+        .scrollIndicators(.hidden)
+        .padding(.top, 4)
         #endif
     }
 }
 
 #if os(watchOS)
+extension View {
+    /// Card container shared by the watchOS dynamic feeds.
+    func dynamicCard() -> some View {
+        self
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color(white: 0.11))
+            )
+            .padding(.horizontal, 4)
+            .padding(.bottom, 10)
+    }
+}
+
+/// Three line preview used by the card layout, the button expands the text in place.
+struct WatchDynamicText: View {
+    var text: String
+    @Binding var isExpanded: Bool
+    var collapseLength: Int = 26
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            LinkDetectText(inputURL: Binding<String>(get: { text }, set: { _ in }))
+                .font(.system(size: 15))
+                .lineLimit(isExpanded ? nil : 3)
+            if text.count > collapseLength {
+                Button(action: {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isExpanded.toggle()
+                    }
+                }, label: {
+                    Text(isExpanded ? "收起" : "全文")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(.accentColor)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                })
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
 /// Fixed size thumbnail used by the dynamic grids on watchOS, the image keeps its layout slot
 /// while it loads so a failed request does not collapse the whole row.
 struct WatchDynamicThumb: View {
     var url: String
     @Binding var isPresented: Bool
+    var side: CGFloat = 50
+    var height: CGFloat? = nil
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 5)
@@ -539,8 +637,32 @@ struct WatchDynamicThumb: View {
                 .resizable()
                 .scaledToFill()
         }
-        .frame(width: 50, height: 40)
+        .frame(width: side, height: height ?? side * 0.8)
         .clipShape(RoundedRectangle(cornerRadius: 5))
+        .onTapGesture {
+            isPresented = true
+        }
+        .navigationDestination(isPresented: $isPresented) {
+            ImageViewerView(url: url)
+        }
+    }
+}
+
+/// Full width 16:9 preview used by the card layout for a single picture post.
+struct WatchDynamicHero: View {
+    var url: String
+    @Binding var isPresented: Bool
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 12)
+                .fill(Color(hex: 0x3D3D3D))
+            WebImage(url: URL(string: url + "@400w_225h_1c"), options: [.progressiveLoad, .scaleDownLargeImages])
+                .resizable()
+                .scaledToFill()
+        }
+        .aspectRatio(16.0 / 9.0, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .contentShape(RoundedRectangle(cornerRadius: 12))
         .onTapGesture {
             isPresented = true
         }

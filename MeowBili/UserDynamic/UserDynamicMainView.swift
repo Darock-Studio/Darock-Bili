@@ -39,6 +39,7 @@ struct UserDynamicMainView: View {
     @State private var isDynamicSendPresented = false
     #if os(watchOS)
     @State private var isDynamicImagePresented = [[Bool]]()
+    @State private var isTextExpanded = [Bool]()
     #endif
     var body: some View {
         if sessdata != "" {
@@ -96,6 +97,12 @@ struct UserDynamicMainView: View {
                                     isSenderDetailsPresented[i] = true
                                 }
                                 if dynamics[i]["WithText"]! as! String != "" {
+                                    #if os(watchOS)
+                                    let text = dynamics[i]["WithText"]! as! String
+                                    if isTextExpanded.count > i {
+                                        WatchDynamicText(text: text, isExpanded: $isTextExpanded[i])
+                                    }
+                                    #else
                                     NavigationLink(destination: { DynamicDetailView(dynamicDetails: dynamics[i]) }, label: {
                                         HStack {
                                             LinkDetectText(inputURL: Binding<String>(get: {
@@ -107,6 +114,7 @@ struct UserDynamicMainView: View {
                                         }
                                     })
                                     .buttonStyle(.plain)
+                                    #endif
                                 }
                                 if dynamics[i]["Type"]! as! BiliDynamicType == .draw {
                                     if let draws = dynamics[i]["Draws"] as? [[String: String]] {
@@ -124,10 +132,16 @@ struct UserDynamicMainView: View {
                                             }
                                         }
                                         #else
-                                        LazyVGrid(columns: [GridItem(.fixed(50)), GridItem(.fixed(50)), GridItem(.fixed(50))]) {
-                                            ForEach(0..<draws.count, id: \.self) { j in
-                                                if isDynamicImagePresented[i].count > j {
-                                                    WatchDynamicThumb(url: draws[j]["Src"]!, isPresented: $isDynamicImagePresented[i][j])
+                                        if draws.count == 1 {
+                                            if !isDynamicImagePresented[i].isEmpty {
+                                                WatchDynamicHero(url: draws[0]["Src"]!, isPresented: $isDynamicImagePresented[i][0])
+                                            }
+                                        } else {
+                                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                                                ForEach(0..<draws.count, id: \.self) { j in
+                                                    if isDynamicImagePresented[i].count > j {
+                                                        WatchDynamicThumb(url: draws[j]["Src"]!, isPresented: $isDynamicImagePresented[i][j], side: 80, height: 80)
+                                                    }
                                                 }
                                             }
                                         }
@@ -135,7 +149,11 @@ struct UserDynamicMainView: View {
                                     }
                                 } else if dynamics[i]["Type"]! as! BiliDynamicType == .video {
                                     if let archive = dynamics[i]["Archive"] as? [String: String] {
+                                        #if os(watchOS)
+                                        VideoCard(archive, plain: true)
+                                        #else
                                         VideoCard(archive)
+                                        #endif
                                     }
                                 } else if dynamics[i]["Type"]! as! BiliDynamicType == .live {
                                     if let liveInfo = dynamics[i]["Live"] as? [String: String] {
@@ -305,8 +323,13 @@ struct UserDynamicMainView: View {
                                         }
                                     }
                                 }
+                                #if !os(watchOS)
                                 Divider()
+                                #endif
                             }
+                            #if os(watchOS)
+                            .dynamicCard()
+                            #endif
                         }
                         if hasMore {
                             Button(action: {
@@ -397,6 +420,7 @@ struct UserDynamicMainView: View {
         loadedDynamicIDs.removeAll()
         #if os(watchOS)
         isDynamicImagePresented.removeAll()
+        isTextExpanded.removeAll()
         #endif
     }
     
@@ -440,6 +464,7 @@ struct UserDynamicMainView: View {
                     isSenderDetailsPresented.append(false)
                     #if os(watchOS)
                     isDynamicImagePresented.append([])
+                    isTextExpanded.append(false)
                     #endif
                     let itemForCount = dynamics.count
                     dynamics.append([
