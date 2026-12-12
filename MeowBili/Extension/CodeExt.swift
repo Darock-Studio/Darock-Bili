@@ -792,6 +792,22 @@ func removeCurrentAccountFromSavedList(_ uid: String) {
     storeSavedAccountLists(lists)
 }
 
+/// Constrains a Bilibili image URL to the requested pixel size.
+///
+/// Bilibili serves originals (up to 1920×1080 covers and 1000+² avatars); decoding
+/// them for a 35 pt view burns tens of MB. That alone can cross the watchOS 300 MB
+/// jetsam limit, so every remote image is requested at its display size.
+func boundedImageURL(_ rawURL: String, width: Int, height: Int? = nil) -> URL? {
+    guard !rawURL.isEmpty else { return nil }
+    // Respect a size/format suffix the caller already chose.
+    guard !rawURL.contains("@") else { return URL(string: rawURL) }
+    guard rawURL.contains("hdslb.com") || rawURL.contains("biliimg.com") else {
+        return URL(string: rawURL)
+    }
+    let suffix = height.map { "@\(width)w_\($0)h_1c" } ?? "@\(width)w"
+    return URL(string: rawURL + suffix)
+}
+
 var appSemanticVersion: String {
     guard let url = Bundle.main.url(forResource: "SemanticVersion", withExtension: "drkdatas"),
           let content = try? String(contentsOf: url),

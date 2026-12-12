@@ -55,6 +55,7 @@ struct VideoDetailView: View {
     @State private var videoPages = [[String: String]]()
     @State private var goodVideos = [[String: String]]()
     @State private var owner = [String: String]()
+    @State private var staffMembers = [[String: String]]()
     @State private var stat = [String: String]()
     @State private var honors = [String]()
     @State private var tags = [String]()
@@ -173,6 +174,13 @@ struct VideoDetailView: View {
                     videoDetails.updateValue(String(respJson["data"]["stat"]["danmaku"].int ?? 0), forKey: "Danmaku")
                     
                     owner = ["Name": respJson["data"]["owner"]["name"].string ?? "[加载失败]", "Face": respJson["data"]["owner"]["face"].string ?? "E", "ID": String(respJson["data"]["owner"]["mid"].int64 ?? -1)]
+                    staffMembers = respJson["data"]["staff"].arrayValue.compactMap { member in
+                        guard let name = member["name"].string, !name.isEmpty else { return nil }
+                        return ["Name": name,
+                                "Face": member["face"].string ?? "E",
+                                "Title": member["title"].string ?? "",
+                                "MID": String(member["mid"].int64 ?? 0)]
+                    }
                     stat = ["Like": String(respJson["data"]["stat"]["like"].int ?? -1), "Coin": String(respJson["data"]["stat"]["coin"].int ?? -1), "Favorite": String(respJson["data"]["stat"]["favorite"].int ?? -1)]
                     videoDesc = respJson["data"]["desc"].string ?? "[加载失败]".replacingOccurrences(of: "\\n", with: "\n")
 
@@ -188,7 +196,7 @@ struct VideoDetailView: View {
                     for honor in respJson["data"]["honor_reply"]["honor"] {
                         guard let typeInt = honor.1["type"].int, typeInt > 0 else { continue }
                         let typeIndex = typeInt - 1
-                        if typeIndex <= honors.endIndex && typeIndex >= 0 {
+                        if typeIndex >= 0 && typeIndex < honors.count {
                             honors[typeIndex] = honor.1["desc"].string ?? "[加载失败]"
                         }
                     }
@@ -325,7 +333,7 @@ struct VideoDetailView: View {
             .containerBackground(for: .navigation) {
                 if !isInLowBatteryMode {
                     ZStack {
-                        WebImage(url: URL(string: videoDetails["Pic"]!))
+                        WebImage(url: boundedImageURL(videoDetails["Pic"] ?? "", width: 240))
                             .onSuccess { _, _, _ in
                                 backgroundPicOpacity = 1.0
                             }
@@ -342,7 +350,7 @@ struct VideoDetailView: View {
             CommentsView(oid: String(videoDetails["BV"]!.dropFirst().dropFirst()))
                 .containerBackground(for: .navigation) {
                     ZStack {
-                        WebImage(url: URL(string: videoDetails["Pic"]!))
+                        WebImage(url: boundedImageURL(videoDetails["Pic"] ?? "", width: 240))
                             .resizable()
                             .blur(radius: 20)
                         Color.black
@@ -471,7 +479,7 @@ struct VideoDetailView: View {
                             if owner["ID"] != nil {
                                 NavigationLink(destination: { UserDetailView(uid: owner["ID"]!) }, label: {
                                     HStack {
-                                        WebImage(url: URL(string: owner["Face"]!))
+                                        WebImage(url: boundedImageURL(owner["Face"] ?? "", width: 80, height: 80), options: [.progressiveLoad, .scaleDownLargeImages])
                                             .resizable()
                                             .placeholder {
                                                 Circle()
@@ -510,6 +518,9 @@ struct VideoDetailView: View {
                                     let provider = NSItemProvider(item: itemData as NSSecureCoding?, typeIdentifier: UTType.data.identifier)
                                     return provider
                                 }
+                            }
+                            if staffMembers.count > 1 {
+                                staffRow
                             }
                             VStack {
                                 HStack {
@@ -867,11 +878,54 @@ struct VideoDetailView: View {
         .presentationDetents([.medium, .large])
         #endif
     }
+    @ViewBuilder var staffRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Image(systemName: "person.2")
+                Text("共创者")
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(0..<staffMembers.count, id: \.self) { i in
+                        NavigationLink(destination: { UserDetailView(uid: staffMembers[i]["MID"] ?? "") }, label: {
+                            HStack(spacing: 6) {
+                                WebImage(url: boundedImageURL(staffMembers[i]["Face"] ?? "", width: 72, height: 72), options: [.progressiveLoad, .scaleDownLargeImages])
+                                    .resizable()
+                                    .placeholder {
+                                        Circle()
+                                            .frame(width: 28, height: 28)
+                                            .redacted(reason: .placeholder)
+                                    }
+                                    .clipShape(Circle())
+                                    .frame(width: 28, height: 28)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(staffMembers[i]["Name"] ?? "")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .lineLimit(1)
+                                    Text(staffMembers[i]["Title"] ?? "")
+                                        .font(.system(size: 10))
+                                        .opacity(0.6)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .padding(6)
+                            .background(Color.gray.opacity(0.2))
+                            .cornerRadius(10)
+                        })
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+    }
+    
     #if os(watchOS)
     @ViewBuilder var watchDetailFirstPage: some View {
         VStack {
             Spacer()
-            WebImage(url: URL(string: videoDetails["Pic"]! + "@240w_160h")!, options: [.progressiveLoad, .scaleDownLargeImages])
+            WebImage(url: boundedImageURL(videoDetails["Pic"] ?? "", width: 240), options: [.progressiveLoad, .scaleDownLargeImages])
                 .placeholder {
                     RoundedRectangle(cornerRadius: 14)
                         .frame(width: 120, height: 80)
@@ -906,7 +960,7 @@ struct VideoDetailView: View {
                 if owner["ID"] != nil {
                     NavigationLink(destination: { UserDetailView(uid: owner["ID"]!) }, label: {
                         HStack {
-                            WebImage(url: URL(string: owner["Face"]! + "@100w"))
+                            WebImage(url: boundedImageURL(owner["Face"] ?? "", width: 100, height: 100), options: [.progressiveLoad, .scaleDownLargeImages])
                                 .resizable()
                                 .placeholder {
                                     Circle()
@@ -941,6 +995,16 @@ struct VideoDetailView: View {
                     }
                     .buttonBorderShape(.roundedRectangle(radius: 18))
                     .accessibilityIdentifier("AuthorDetailButton")
+                }
+                if staffMembers.count > 1 {
+                    HStack(spacing: 4) {
+                        Image(systemName: "person.2")
+                        Text(staffMembers.map { $0["Name"] ?? "" }.joined(separator: " / "))
+                            .font(.system(size: 12))
+                            .lineLimit(2)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 10)
                 }
                 LazyVStack {
                     HStack {

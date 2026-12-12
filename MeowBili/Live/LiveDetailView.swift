@@ -177,7 +177,7 @@ struct LiveDetailView: View {
                 .containerBackground(for: .navigation) {
                     if !isInLowBatteryMode {
                         ZStack {
-                            WebImage(url: URL(string: liveDetails["Cover"]!))
+                            WebImage(url: boundedImageURL(liveDetails["Cover"] ?? "", width: 320))
                                 .resizable()
                                 .onSuccess { _, _, _ in
                                     backgroundPicOpacity = 1.0

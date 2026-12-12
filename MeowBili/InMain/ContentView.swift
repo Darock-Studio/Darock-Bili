@@ -21,6 +21,7 @@ import Alamofire
 import SwiftyJSON
 import DarockFoundation
 import SDWebImageSwiftUI
+import SDWebImage
 
 var pIsAudioControllerAvailable = false
 var pShouldPresentAudioController = false
@@ -94,6 +95,11 @@ struct ContentView: View {
         }
         #endif
         .onAppear {
+            #if os(watchOS)
+            // The watch app is limited to ~300 MB; never keep decoded originals in memory.
+            SDImageCache.shared.config.shouldCacheImagesInMemory = false
+            SDImageCache.shared.clearMemory()
+            #endif
             updateBiliTicket(csrf: biliJct)
             if dedeUserID != "" {
                 Task {
@@ -118,7 +124,7 @@ struct ContentView: View {
                                 Button(action: {
                                     mainTabSelection = 2
                                 }, label: {
-                                    WebImage(url: URL(string: userFaceUrl))
+                                    WebImage(url: boundedImageURL(userFaceUrl, width: 96, height: 96))
                                         .resizable()
                                         .placeholder {
                                             Circle()
@@ -166,7 +172,7 @@ struct ContentView: View {
                             Button(action: {
                                 mainTabSelection = 2
                             }, label: {
-                                WebImage(url: URL(string: userFaceUrl))
+                                WebImage(url: boundedImageURL(userFaceUrl, width: 96, height: 96))
                                     .resizable()
                                     .placeholder {
                                         Circle()

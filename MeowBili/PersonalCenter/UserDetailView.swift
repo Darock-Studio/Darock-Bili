@@ -73,7 +73,7 @@ struct UserDetailView: View {
                             .frame(height: 20)
                         HStack {
                             Spacer()
-                            WebImage(url: URL(string: userFaceUrl))
+                            WebImage(url: boundedImageURL(userFaceUrl, width: 96, height: 96))
                                 .resizable()
                                 .placeholder {
                                     Circle()

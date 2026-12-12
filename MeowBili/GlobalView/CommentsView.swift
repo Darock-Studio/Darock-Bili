@@ -23,6 +23,7 @@ import Alamofire
 import SwiftyJSON
 import DarockFoundation
 import SDWebImageSwiftUI
+import SDWebImage
 
 struct CommentsView: View {
     var oid: String
@@ -54,7 +55,7 @@ struct CommentsView: View {
                     ForEach(0...comments.count - 1, id: \.self) { i in
                         VStack {
                             HStack {
-                                WebImage(url: URL(string: comments[i]["SenderPic"]!))
+                                WebImage(url: boundedImageURL(comments[i]["SenderPic"] ?? "", width: 72, height: 72), options: [.progressiveLoad, .scaleDownLargeImages])
                                     .resizable()
                                     .frame(width: 35, height: 35)
                                     .clipShape(Circle())
@@ -103,7 +104,7 @@ struct CommentsView: View {
                             if !comments[i]["Pictures"]!.isEmpty {
                                 let picUrls = comments[i]["Pictures"]!.components(separatedBy: "|")
                                 ForEach(0..<picUrls.count, id: \.self) { i in
-                                    WebImage(url: URL(string: picUrls[i] + "@200w_150h_0e"))
+                                    WebImage(url: boundedImageURL(picUrls[i], width: 240), options: [.progressiveLoad, .scaleDownLargeImages])
                                         .resizable()
                                         .scaledToFill()
                                         .frame(maxHeight: 100)
@@ -230,6 +231,12 @@ struct CommentsView: View {
                 isLoaded = true
             }
         }
+        .onDisappear {
+            #if os(watchOS)
+            // Release decoded avatars/pictures before the next heavy page (player).
+            SDImageCache.shared.clearMemory()
+            #endif
+        }
     }
     
     func ContinueLoadComment() {
@@ -327,7 +334,7 @@ struct CommentsView: View {
                                 ForEach(0...replies.count - 1, id: \.self) { i in
                                     VStack {
                                         HStack {
-                                            WebImage(url: URL(string: replies[i]["SenderPic"]!))
+                                            WebImage(url: boundedImageURL(replies[i]["SenderPic"] ?? "", width: 72, height: 72), options: [.progressiveLoad, .scaleDownLargeImages])
                                                 .resizable()
                                                 .frame(width: 35, height: 35)
                                                 .clipShape(Circle())

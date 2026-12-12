@@ -59,7 +59,7 @@ struct UserDynamicListView: View {
                                     ForEach(0..<draws.count, id: \.self) { j in
                                         VStack {
                                             NavigationLink(destination: { ImageViewerView(url: draws[j]["Src"]!) }) {
-                                                WebImage(url: URL(string: draws[j]["Src"]!), options: [.progressiveLoad])
+                                                WebImage(url: boundedImageURL(draws[j]["Src"] ?? "", width: 300), options: [.progressiveLoad, .scaleDownLargeImages])
                                                     .resizable()
                                                     .scaledToFit()
                                                     .cornerRadius(5)
@@ -139,7 +139,7 @@ struct UserDynamicListView: View {
                                                         ForEach(0..<draws.count, id: \.self) { j in
                                                             VStack {
                                                                 NavigationLink(destination: { ImageViewerView(url: draws[j]["Src"]!) }) {
-                                                                    WebImage(url: URL(string: draws[j]["Src"]!), options: [.progressiveLoad])
+                                                                    WebImage(url: boundedImageURL(draws[j]["Src"] ?? "", width: 300), options: [.progressiveLoad, .scaleDownLargeImages])
                                                                         .resizable()
                                                                         .scaledToFit()
                                                                         .cornerRadius(5)

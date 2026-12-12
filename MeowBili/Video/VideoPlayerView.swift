@@ -24,6 +24,7 @@ import DarockUI
 import Alamofire
 import AVFoundation
 import DarockFoundation
+import SDWebImage
 #if !os(watchOS)
 import AZVideoPlayer
 #endif
@@ -330,6 +331,10 @@ struct VideoPlayerView: View {
             #endif
         }
         .onAppear {
+            #if os(watchOS)
+            // Free image memory before AVPlayer starts; watchOS kills the app at ~300 MB.
+            SDImageCache.shared.clearMemory()
+            #endif
             if !isFinishedInit {
                 guard let url = VideoPlaybackURL.parse(videoLink) else {
                     isPlaybackErrorPresented = true
@@ -598,9 +603,10 @@ struct VideoPlayerView: View {
                         }
                     }
 #else
-                    // Less danmakus for watch
-                    if showDanmakus.count > 200 {
-                        while showDanmakus.count > 200 {
+                    // Less danmakus for watch: the overlay builds several Text views per
+                    // entry and watchOS kills the app at ~300 MB.
+                    if showDanmakus.count > 80 {
+                        while showDanmakus.count > 80 {
                             showDanmakus.remove(at: Int.random(in: 0..<showDanmakus.count))
                         }
                     }
