@@ -174,12 +174,16 @@ struct VideoDetailView: View {
                     videoDetails.updateValue(String(respJson["data"]["stat"]["danmaku"].int ?? 0), forKey: "Danmaku")
                     
                     owner = ["Name": respJson["data"]["owner"]["name"].string ?? "[加载失败]", "Face": respJson["data"]["owner"]["face"].string ?? "E", "ID": String(respJson["data"]["owner"]["mid"].int64 ?? -1)]
+                    let ownerMID = respJson["data"]["owner"]["mid"].int64 ?? -1
                     staffMembers = respJson["data"]["staff"].arrayValue.compactMap { member in
                         guard let name = member["name"].string, !name.isEmpty else { return nil }
+                        let memberMID = member["mid"].int64 ?? -1
+                        // The owner already has the author card; only list co-creators here.
+                        guard memberMID != ownerMID else { return nil }
                         return ["Name": name,
                                 "Face": member["face"].string ?? "E",
                                 "Title": member["title"].string ?? "",
-                                "MID": String(member["mid"].int64 ?? 0)]
+                                "MID": String(memberMID)]
                     }
                     stat = ["Like": String(respJson["data"]["stat"]["like"].int ?? -1), "Coin": String(respJson["data"]["stat"]["coin"].int ?? -1), "Favorite": String(respJson["data"]["stat"]["favorite"].int ?? -1)]
                     videoDesc = respJson["data"]["desc"].string ?? "[加载失败]".replacingOccurrences(of: "\\n", with: "\n")
@@ -519,7 +523,7 @@ struct VideoDetailView: View {
                                     return provider
                                 }
                             }
-                            if staffMembers.count > 1 {
+                            if !staffMembers.isEmpty {
                                 staffRow
                             }
                             VStack {
@@ -996,13 +1000,45 @@ struct VideoDetailView: View {
                     .buttonBorderShape(.roundedRectangle(radius: 18))
                     .accessibilityIdentifier("AuthorDetailButton")
                 }
-                if staffMembers.count > 1 {
-                    HStack(spacing: 4) {
-                        Image(systemName: "person.2")
-                        Text(staffMembers.map { $0["Name"] ?? "" }.joined(separator: " / "))
-                            .font(.system(size: 12))
-                            .lineLimit(2)
-                        Spacer()
+                if !staffMembers.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "person.2")
+                            Text("共创者")
+                                .font(.system(size: 12, weight: .semibold))
+                            Spacer()
+                        }
+                        ForEach(0..<staffMembers.count, id: \.self) { i in
+                            NavigationLink(destination: { UserDetailView(uid: staffMembers[i]["MID"] ?? "") }, label: {
+                                HStack(spacing: 8) {
+                                    WebImage(url: boundedImageURL(staffMembers[i]["Face"] ?? "", width: 72, height: 72), options: [.progressiveLoad, .scaleDownLargeImages])
+                                        .resizable()
+                                        .placeholder {
+                                            Circle()
+                                                .frame(width: 28, height: 28)
+                                                .redacted(reason: .placeholder)
+                                        }
+                                        .clipShape(Circle())
+                                        .frame(width: 28, height: 28)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(staffMembers[i]["Name"] ?? "")
+                                            .font(.system(size: 13, weight: .medium))
+                                            .lineLimit(1)
+                                        if let title = staffMembers[i]["Title"], !title.isEmpty {
+                                            Text(title)
+                                                .font(.system(size: 10))
+                                                .opacity(0.6)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    Spacer()
+                                }
+                                .padding(6)
+                                .background(Color.gray.opacity(0.2))
+                                .cornerRadius(10)
+                            })
+                            .buttonStyle(.plain)
+                        }
                     }
                     .padding(.horizontal, 10)
                 }
