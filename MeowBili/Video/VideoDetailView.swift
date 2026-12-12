@@ -276,7 +276,15 @@ struct VideoDetailView: View {
                 Group {
                     TabView(selection: $mainVerticalTabViewSelection) {
                         watchDetailFirstPage
-                            .wrapIf({ if #unavailable(watchOS 26) { true } else { false } }()) { content in
+                            .wrapIf({
+                                #if targetEnvironment(simulator)
+                                // The watchOS 26.0+ simulator reserves more space for the bottomBar
+                                // than a real device does, shifting the whole page upward.
+                                true
+                                #else
+                                if #unavailable(watchOS 26) { true } else { false }
+                                #endif
+                            }()) { content in
                                 // The bottomBar of this view in watchOS older than 26.0 is placed at a place
                                 // higher than expected, we have to add an offset manually.
                                 content
