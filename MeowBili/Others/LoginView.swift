@@ -17,12 +17,30 @@
 //===----------------------------------------------------------------------===//
 
 import SwiftUI
+import Foundation
 import DarockUI
 import EFQRCode
 import Alamofire
 import SwiftyJSON
 import DarockFoundation
 import AuthenticationServices
+
+/// Parses the login `Set-Cookie` header and requires the complete credential set,
+/// so a partially parsed response can never commit a half-updated session.
+private func loginCredentials(from header: String?, url: URL?) -> (id: String, md5: String, sessdata: String, biliJct: String)? {
+    guard let header, !header.isEmpty,
+          let fallbackURL = URL(string: "https://passport.bilibili.com") else { return nil }
+    let cookies = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": header], for: url ?? fallbackURL)
+    var values = [String: String]()
+    for cookie in cookies where !cookie.value.isEmpty {
+        values[cookie.name] = cookie.value
+    }
+    guard let id = values["DedeUserID"], !id.isEmpty,
+          let md5 = values["DedeUserID__ckMd5"], !md5.isEmpty,
+          let sessdata = values["SESSDATA"], !sessdata.isEmpty,
+          let biliJct = values["bili_jct"], !biliJct.isEmpty else { return nil }
+    return (id, md5, sessdata, biliJct)
+}
 
 struct LoginView: View {
     @Environment(\.dismiss) private var dismiss
@@ -111,26 +129,17 @@ struct LoginView: View {
                             if respJson["data"]["code"].int == 86090 {
                                 isScanned = true
                             } else if respJson["data"]["code"].int == 0 {
+                                guard let credentials = loginCredentials(from: response.response?.headers["Set-Cookie"], url: response.response?.url) else {
+                                    timer.invalidate()
+                                    tipWithText("登录信息不完整，请重试", symbol: "xmark.circle.fill")
+                                    return
+                                }
                                 timer.invalidate()
-                                guard let setCookie = response.response?.headers.value(for: "Set-Cookie") else { return }
-                                let separatedCookies = setCookie.split(separator: ", ")
-                                    .compactMap { $0.split(separator: ";").first }
-                                guard let duid = separatedCookies.first(where: { $0.hasPrefix("DedeUserID=") }),
-                                      let duidMd5 = separatedCookies.first(where: { $0.hasPrefix("DedeUserID__ckMd5=") }),
-                                      let sess = separatedCookies.first(where: { $0.hasPrefix("SESSDATA=") }),
-                                      let jct = separatedCookies.first(where: { $0.hasPrefix("bili_jct=") }) else { return }
-                                dedeUserID = String(duid.dropFirst("DedeUserID=".count))
-                                dedeUserID__ckMd5 = String(duidMd5.dropFirst("DedeUserID__ckMd5=".count))
-                                sessdata = String(sess.dropFirst("SESSDATA=".count))
-                                biliJct = String(jct.dropFirst("bili_jct=".count))
-                                userList1.append(dedeUserID)
-                                userList2.append(dedeUserID__ckMd5)
-                                userList3.append(sessdata)
-                                userList4.append(biliJct)
-                                UserDefaults.standard.set(userList1, forKey: "userList1")
-                                UserDefaults.standard.set(userList2, forKey: "userList2")
-                                UserDefaults.standard.set(userList3, forKey: "userList3")
-                                UserDefaults.standard.set(userList4, forKey: "userList4")
+                                dedeUserID = credentials.id
+                                dedeUserID__ckMd5 = credentials.md5
+                                sessdata = credentials.sessdata
+                                biliJct = credentials.biliJct
+                                upsertCurrentAccountInSavedList(id: credentials.id, md5: credentials.md5, sessdata: credentials.sessdata, biliJct: credentials.biliJct)
                                 updateBiliTicket(csrf: biliJct)
                                 dismiss()
                             }
@@ -426,28 +435,15 @@ struct LoginView: View {
                                 debugPrint(json ?? "parse error")
                                 if let json, json["code"].int == 0 {
                                     if json["data"]["status"].int == 0 {
-                                        if let setCookie = response.response?.headers["Set-Cookie"] {
-                                            // Parse DedeUserID
-                                            if let duidPart = setCookie.components(separatedBy: "DedeUserID=").last,
-                                               let duidEnd = duidPart.firstIndex(of: ";") {
-                                                dedeUserID = String(duidPart[duidPart.startIndex..<duidEnd])
-                                            }
-                                            // Parse DedeUserID__ckMd5
-                                            if let duidMd5Part = setCookie.components(separatedBy: "DedeUserID__ckMd5=").last,
-                                               let duidMd5End = duidMd5Part.firstIndex(of: ";") {
-                                                dedeUserID__ckMd5 = String(duidMd5Part[duidMd5Part.startIndex..<duidMd5End])
-                                            }
-                                            // Parse SESSDATA (may be at start or later in the string)
-                                            if let sessPart = setCookie.components(separatedBy: "SESSDATA=").last,
-                                               let sessEnd = sessPart.firstIndex(of: ";") {
-                                                sessdata = String(sessPart[sessPart.startIndex..<sessEnd])
-                                            }
-                                            // Parse bili_jct
-                                            if let jctPart = setCookie.components(separatedBy: "bili_jct=").last,
-                                               let jctEnd = jctPart.firstIndex(of: ";") {
-                                                biliJct = String(jctPart[jctPart.startIndex..<jctEnd])
-                                            }
+                                        guard let credentials = loginCredentials(from: response.response?.headers["Set-Cookie"], url: response.response?.url) else {
+                                            tipWithText("登录信息不完整，请重试", symbol: "xmark.circle.fill")
+                                            return
                                         }
+                                        dedeUserID = credentials.id
+                                        dedeUserID__ckMd5 = credentials.md5
+                                        sessdata = credentials.sessdata
+                                        biliJct = credentials.biliJct
+                                        upsertCurrentAccountInSavedList(id: credentials.id, md5: credentials.md5, sessdata: credentials.sessdata, biliJct: credentials.biliJct)
                                         updateBiliTicket(csrf: biliJct)
                                         dismiss()
                                     } else if json["data"]["status"].int == 1006 {

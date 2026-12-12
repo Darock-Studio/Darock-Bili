@@ -20,7 +20,5 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
-	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>保存图片到相册需要访问相册的权限。</string>
 </dict>
 </plist>

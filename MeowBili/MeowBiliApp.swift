@@ -338,11 +338,20 @@ struct DarockBiliApp: App {
                             guard kav.count == 2 else { continue }
                             details.updateValue(String(kav[1]), forKey: String(kav[0]))
                         }
+                        // The detail view force-reads these keys; validate the payload
+                        // at the boundary instead of trusting an external URL.
+                        guard let bvid = details["BV"], !bvid.isEmpty else { return }
+                        details["Pic"] = details["Pic"] ?? ""
+                        details["Title"] = details["Title"] ?? "Loading..."
+                        details["UP"] = details["UP"] ?? "Loading..."
+                        details["View"] = details["View"] ?? "1"
+                        details["Danmaku"] = details["Danmaku"] ?? "1"
                         urlOpenVideoDetails = details
                     case "openbvid":
                         guard spd.count >= 3 else { return }
-                        let bvid = spd[2]
-                        urlOpenVideoDetails = ["Pic": "", "Title": "Loading...", "BV": String(bvid), "UP": "Loading...", "View": "1", "Danmaku": "1"]
+                        let bvid = String(spd[2])
+                        guard !bvid.isEmpty else { return }
+                        urlOpenVideoDetails = ["Pic": "", "Title": "Loading...", "BV": bvid, "UP": "Loading...", "View": "1", "Danmaku": "1"]
                     default:
                         break
                     }

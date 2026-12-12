@@ -29,28 +29,31 @@ struct BiliAPITests {
     ]
     
     @Test(arguments: [
-        "https://api.bilibili.com/x/web-interface/archive/has/like?bvid=BV1UW4y1N79w",
-        "https://api.bilibili.com/x/web-interface/archive/coins?bvid=BV1UW4y1N79w",
-        "https://api.bilibili.com/x/v2/fav/video/favoured?aid=BV1UW4y1N79w",
-        "https://api.bilibili.com/x/web-interface/archive/related?bvid=BV1UW4y1N79w",
-        "https://api.bilibili.com/x/web-interface/view?bvid=BV1UW4y1N79w",
-        "https://api.bilibili.com/x/tag/archive/tags?bvid=BV1UW4y1N79w",
-        "https://s.search.bilibili.com/main/hotword"
+        ("https://api.bilibili.com/x/web-interface/archive/has/like?bvid=BV1UW4y1N79w", true),
+        ("https://api.bilibili.com/x/web-interface/archive/coins?bvid=BV1UW4y1N79w", true),
+        ("https://api.bilibili.com/x/v2/fav/video/favoured?aid=BV1UW4y1N79w", true),
+        ("https://api.bilibili.com/x/web-interface/archive/related?bvid=BV1UW4y1N79w", false),
+        ("https://api.bilibili.com/x/web-interface/view?bvid=BV1UW4y1N79w", false),
+        ("https://api.bilibili.com/x/tag/archive/tags?bvid=BV1UW4y1N79w", false),
+        ("https://s.search.bilibili.com/main/hotword", false)
     ])
-    func testAPIError(_ path: String) async throws {
+    func testAPIError(_ testCase: (path: String, requiresLogin: Bool)) async throws {
         let (respJson, isSuccess) = await withCheckedContinuation { continuation in
-            requestJSON(path, headers: headers) { respJson, isSuccess in
+            requestJSON(testCase.path, headers: headers) { respJson, isSuccess in
                 continuation.resume(returning: (respJson, isSuccess))
             }
         }
         #expect(isSuccess)
-        let code = respJson["code"].int
-        #expect(code != nil)
-        // This integration test runs without account credentials. Endpoints that
-        // require login return -101 ("账号未登录") anonymously; that is an expected
-        // environment condition, not an API/parsing failure. Assert business success
-        // for every endpoint that is reachable without login.
-        if code != -101 {
+        let code = try #require(respJson["code"].int)
+        if testCase.requiresLogin {
+            // These endpoints need a session: 0 when signed in, -101 ("账号未登录")
+            // for anonymous test runs. Public endpoints below must not accept -101,
+            // otherwise an unexpected login requirement would pass silently.
+            #expect(code == 0 || code == -101)
+        } else {
+            #expect(code == 0)
+        }
+        if code == 0 {
             #expect(CheckBApiError(from: respJson, noTip: true))
         }
     }

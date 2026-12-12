@@ -363,74 +363,43 @@ struct VideoPlayerView: View {
 //                    NowPlayingExtension.setPlayingInfoTitle(videoDetails["Title"]!, artist: videoDetails["UP"]!, artwork: cover)
 //                }
                 
-                let headers: HTTPHeaders = [
-                    "cookie": "SESSDATA=\(sessdata)"
-                ]
-                
                 #if !os(watchOS)
                 if isRecordHistory {
-                    AF.request("https://api.bilibili.com/x/click-interface/web/heartbeat", method: .post, parameters: ["bvid": videoBvid, "mid": dedeUserID, "type": 3, "dt": 2, "play_type": 2, "csrf": biliJct], headers: headers).response { response in
-                        debugPrint(response)
-                    }
-                    
-                    playerTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in
-                        debugPrint(player.currentTime())
-                        let headers: HTTPHeaders = [
-                            "cookie": "SESSDATA=\(sessdata)"
-                        ]
-                        AF.request("https://api.bilibili.com/x/click-interface/web/heartbeat", method: .post, parameters: ["bvid": videoBvid, "mid": dedeUserID, "played_time": Int(player.currentTime().seconds), "type": 3, "dt": 2, "play_type": 0, "csrf": biliJct], headers: headers).response { response in
-                            debugPrint(response)
-                        }
-                    }
+                    sendPlaybackHeartbeat(playedTime: nil, playType: 2)
                 }
                 #else
                 if recordHistoryTime == "play" {
-                    AF.request("https://api.bilibili.com/x/click-interface/web/heartbeat", method: .post, parameters: ["bvid": videoBvid, "mid": dedeUserID, "type": 3, "dt": 2, "play_type": 2, "csrf": biliJct], headers: headers).response { response in
-                        debugPrint(response)
-                    }
+                    sendPlaybackHeartbeat(playedTime: nil, playType: 2)
                 }
                 #endif
                 
                 UpdateDanmaku()
-                
-                playProgressTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
-                    if (player.currentItem?.duration.seconds ?? 0) - player.currentTime().seconds > 10 {
-                        UserDefaults.standard.set(player.currentTime().seconds, forKey: "\(videoBvid)\(videoCID)PlayTime")
-                    } else {
-                        UserDefaults.standard.removeObject(forKey: "\(videoBvid)\(videoCID)PlayTime")
-                    }
-                }
             }
+            if itemStatusObservation == nil, let item = player.currentItem {
+                observePlaybackFailure(item)
+            }
+            startPeriodicCapture()
         }
         .onDisappear {
-            itemStatusObservation?.invalidate()
-            itemStatusObservation = nil
             #if !os(watchOS)
+            // Full screen keeps the same player visible and playing; only the
+            // presenting view disappears, so capture must keep running.
             if willBeginFullScreenPresentation {
                 willBeginFullScreenPresentation = false
                 return
             }
+            #endif
+            savePlaybackProgress()
+            stopPeriodicCapture()
+            itemStatusObservation?.invalidate()
+            itemStatusObservation = nil
+            player.pause()
+            #if !os(watchOS)
             if willEnterGoodVideo {
                 didEnterGoodVideo = true
                 willEnterGoodVideo = false
-                playerTimer?.invalidate()
-                playerTimer = nil
-                playProgressTimer?.invalidate()
-                playProgressTimer = nil
-                player.pause()
-                return
             }
             #endif
-            playerTimer?.invalidate()
-            playerTimer = nil
-            playProgressTimer?.invalidate()
-            playProgressTimer = nil
-            player.pause()
-            if (player.currentItem?.duration.seconds ?? 0) - player.currentTime().seconds > 10 {
-                UserDefaults.standard.set(player.currentTime().seconds, forKey: "\(videoBvid)\(videoCID)PlayTime")
-            } else {
-                UserDefaults.standard.removeObject(forKey: "\(videoBvid)\(videoCID)PlayTime")
-            }
         }
         .onChange(of: videoLink) {
             guard let url = VideoPlaybackURL.parse(videoLink) else {
@@ -472,11 +441,20 @@ struct VideoPlayerView: View {
             Text(playbackErrorMessage)
         }
         .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemFailedToPlayToEndTime)) { notification in
-            if let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error {
-                playbackErrorMessage = error.localizedDescription
-            } else {
-                playbackErrorMessage = "播放中断，请重试。"
-            }
+            guard let failedItem = notification.object as? AVPlayerItem else { return }
+            let message = (notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?.localizedDescription
+                ?? "播放中断，请重试。"
+            presentPlaybackFailure(message, for: failedItem)
+        }
+    }
+    
+    /// Surfaces a playback failure only for the item that is still current, on the
+    /// main thread. AVPlayerItem posts some failures from background threads, and a
+    /// late failure from a replaced item must not interrupt the new one.
+    func presentPlaybackFailure(_ message: String, for item: AVPlayerItem) {
+        DispatchQueue.main.async {
+            guard item === player.currentItem else { return }
+            playbackErrorMessage = message
             isPlaybackErrorPresented = true
         }
     }
@@ -485,10 +463,60 @@ struct VideoPlayerView: View {
         itemStatusObservation?.invalidate()
         itemStatusObservation = item.observe(\.status, options: [.new]) { observedItem, _ in
             guard observedItem.status == .failed else { return }
-            DispatchQueue.main.async {
-                playbackErrorMessage = observedItem.error?.localizedDescription ?? "视频加载失败，请检查网络后重试。"
-                isPlaybackErrorPresented = true
+            let message = observedItem.error?.localizedDescription ?? "视频加载失败，请检查网络后重试。"
+            presentPlaybackFailure(message, for: observedItem)
+        }
+    }
+    
+    /// Heartbeat and progress saving are capture side effects: they belong to the
+    /// visible playback session, not to one-time player initialization, so they are
+    /// started on every appearance and stopped on every disappearance.
+    func startPeriodicCapture() {
+        stopPeriodicCapture()
+        #if !os(watchOS)
+        if isRecordHistory {
+            playerTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in
+                sendPlaybackHeartbeat(playedTime: Int(player.currentTime().seconds))
             }
+        }
+        #endif
+        playProgressTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
+            savePlaybackProgress()
+        }
+    }
+    
+    func stopPeriodicCapture() {
+        playerTimer?.invalidate()
+        playerTimer = nil
+        playProgressTimer?.invalidate()
+        playProgressTimer = nil
+    }
+    
+    func savePlaybackProgress() {
+        if (player.currentItem?.duration.seconds ?? 0) - player.currentTime().seconds > 10 {
+            UserDefaults.standard.set(player.currentTime().seconds, forKey: "\(videoBvid)\(videoCID)PlayTime")
+        } else {
+            UserDefaults.standard.removeObject(forKey: "\(videoBvid)\(videoCID)PlayTime")
+        }
+    }
+    
+    func sendPlaybackHeartbeat(playedTime: Int?, playType: Int = 0) {
+        var parameters: [String: Any] = [
+            "bvid": videoBvid,
+            "mid": dedeUserID,
+            "type": 3,
+            "dt": 2,
+            "play_type": playType,
+            "csrf": biliJct
+        ]
+        if let playedTime {
+            parameters["played_time"] = playedTime
+        }
+        let headers: HTTPHeaders = [
+            "cookie": "SESSDATA=\(sessdata)"
+        ]
+        AF.request("https://api.bilibili.com/x/click-interface/web/heartbeat", method: .post, parameters: parameters, headers: headers).response { response in
+            debugPrint(response)
         }
     }
     
@@ -528,29 +556,24 @@ struct VideoPlayerView: View {
                         return false
                     }
                     guard showDanmakus.count > 1 else { return }
-                    var removedCount = 0
+                    // Removing at `i` shifts the next candidate into the same index,
+                    // so only advance when nothing was removed. `count` already
+                    // reflects earlier removals; tracking them separately ended
+                    // iteration early.
                     var i = 1
                     while i < showDanmakus.count {
-                        if showDanmakus.count - removedCount - i <= 0 {
-                            break
-                        }
                         if let appearStr = showDanmakus[i]["Appear"], let appear = Double(appearStr),
                            let prevAppearStr = showDanmakus[i - 1]["Appear"], let prevAppear = Double(prevAppearStr),
                            (appear - prevAppear) < 1 {
                             showDanmakus.remove(at: i)
-                            removedCount += 1
                         } else {
                             i += 1
                         }
                     }
-                    removedCount = 0
                     var previousTopDanmakuIndex: Int?
                     var previousBottomDanmakuIndex: Int?
                     i = 1
                     while i < showDanmakus.count {
-                        if showDanmakus.count - removedCount - i <= 0 {
-                            break
-                        }
                         if let type = showDanmakus[i]["Type"], type == "5" || type == "4" {
                             let preIndex = type == "5" ? previousTopDanmakuIndex : previousBottomDanmakuIndex
                             if let preIndexVal = preIndex,
@@ -558,8 +581,6 @@ struct VideoPlayerView: View {
                                let prevAppearStr = showDanmakus[preIndexVal]["Appear"], let prevAppear = Double(prevAppearStr),
                                (appear - prevAppear) < 10 {
                                 showDanmakus.remove(at: i)
-                                removedCount += 1
-                                i += 1
                                 continue
                             }
                             if type == "5" { previousTopDanmakuIndex = i }

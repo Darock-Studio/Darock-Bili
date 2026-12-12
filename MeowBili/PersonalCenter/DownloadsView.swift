@@ -230,8 +230,17 @@ struct DownloadingListView: View {
                         }
                     } else {
                         Button(action: {
-                            guard let resumeData = try? Data(contentsOf: URL(filePath: NSHomeDirectory() + "/tmp/VideoDownloadResumeData\(i).drkdatav")) else { return }
-                            failedDownloadTasks.removeAll { $0 == i }
+                            guard let resumeData = try? Data(contentsOf: URL(filePath: NSHomeDirectory() + "/tmp/VideoDownloadResumeData\(i).drkdatav")) else {
+                                tipWithText("无法续传，请重新下载", symbol: "xmark.circle.fill")
+                                return
+                            }
+                            // Claim the task synchronously: the button's visibility is
+                            // updated by a 0.5 s poll, so a second tap before the next
+                            // refresh would otherwise start a duplicate resumption and
+                            // overwrite the cancellable request.
+                            guard let failedIndex = failedDownloadTasks.firstIndex(of: i) else { return }
+                            failedDownloadTasks.remove(at: failedIndex)
+                            localFailedDownloadTasks.removeAll { $0 == i }
                             let retryRequest = AF.download(resumingWith: resumeData)
                                 .downloadProgress { p in
                                     DispatchQueue.main.async {

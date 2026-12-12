@@ -677,10 +677,12 @@ enum AppLock {
     }
 
     static func setPassword(_ password: String, recoveryCode: String) {
+        // The legacy lock treated an empty password as "disabled".
+        guard !password.isEmpty else { return }
         let salt = UUID().uuidString
         UserDefaults.standard.set(salt, forKey: saltKey)
-        UserDefaults.standard.set(hash(password + salt), forKey: passwordHashKey)
-        UserDefaults.standard.set(hash(recoveryCode + salt), forKey: recoveryCodeHashKey)
+        UserDefaults.standard.set(hash(normalized(password) + salt), forKey: passwordHashKey)
+        UserDefaults.standard.set(hash(normalized(recoveryCode) + salt), forKey: recoveryCodeHashKey)
         UserDefaults.standard.removeObject(forKey: "FileLockerPassword")
         UserDefaults.standard.removeObject(forKey: "FileLockerRecoverCode")
     }
@@ -688,24 +690,29 @@ enum AppLock {
     static func verifyPassword(_ password: String) -> Bool {
         guard let salt = UserDefaults.standard.string(forKey: saltKey),
               let storedHash = UserDefaults.standard.string(forKey: passwordHashKey) else { return false }
-        return hash(password + salt) == storedHash
+        return hash(normalized(password) + salt) == storedHash
     }
 
     static func verifyRecoveryCode(_ code: String) -> Bool {
         guard let salt = UserDefaults.standard.string(forKey: saltKey),
               let storedHash = UserDefaults.standard.string(forKey: recoveryCodeHashKey) else { return false }
-        return hash(code + salt) == storedHash
+        return hash(normalized(code) + salt) == storedHash
     }
 
+    /// Mirrors the legacy behavior: the lock was enabled iff the saved plaintext
+    /// password was non-empty, and passwords compared with `String ==`
+    /// (canonical Unicode equivalence).
     static func migrateLegacyIfNeeded() {
         let defaults = UserDefaults.standard
         guard let legacyPassword = defaults.string(forKey: "FileLockerPassword") else { return }
-        if defaults.string(forKey: passwordHashKey) == nil {
-            setPassword(legacyPassword, recoveryCode: defaults.string(forKey: "FileLockerRecoverCode") ?? "")
-        } else {
+        defer {
             defaults.removeObject(forKey: "FileLockerPassword")
             defaults.removeObject(forKey: "FileLockerRecoverCode")
         }
+        // An empty legacy password meant "lock disabled"; never turn it on.
+        guard !legacyPassword.isEmpty else { return }
+        guard defaults.string(forKey: passwordHashKey) == nil else { return }
+        setPassword(legacyPassword, recoveryCode: defaults.string(forKey: "FileLockerRecoverCode") ?? "")
     }
 
     static func disable() {
@@ -717,22 +724,72 @@ enum AppLock {
         defaults.removeObject(forKey: "FileLockerRecoverCode")
     }
 
+    /// Canonical (NFC) form so canonically equivalent input keeps matching,
+    /// like the legacy `String ==` comparison.
+    private static func normalized(_ value: String) -> String {
+        value.precomposedStringWithCanonicalMapping
+    }
+
     private static func hash(_ value: String) -> String {
         SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 }
 
-/// Removes the given account from the saved account lists (all four arrays stay index-aligned).
-func removeCurrentAccountFromSavedList(_ uid: String) {
-    guard !uid.isEmpty,
-          let idList = UserDefaults.standard.array(forKey: "userList1") as? [String],
-          let index = idList.firstIndex(of: uid) else { return }
-    for key in ["userList1", "userList2", "userList3", "userList4"] {
-        if var list = UserDefaults.standard.array(forKey: key) as? [String], index < list.count {
-            list.remove(at: index)
-            UserDefaults.standard.set(list, forKey: key)
+// MARK: - Saved accounts
+
+private let savedAccountListKeys = ["userList1", "userList2", "userList3", "userList4"]
+
+/// The four saved-account arrays are stored as parallel columns; load them together
+/// so every mutation can preserve the "one row per UID" invariant.
+private func loadSavedAccountLists() -> [[String]] {
+    savedAccountListKeys.map { key in
+        UserDefaults.standard.stringArray(forKey: key)
+            ?? (UserDefaults.standard.array(forKey: key) as? [String])
+            ?? []
+    }
+}
+
+private func storeSavedAccountLists(_ lists: [[String]]) {
+    for (index, key) in savedAccountListKeys.enumerated() where index < lists.count {
+        UserDefaults.standard.set(lists[index], forKey: key)
+    }
+}
+
+/// Adds the account or refreshes the existing row, collapsing any legacy duplicates.
+func upsertCurrentAccountInSavedList(id: String, md5: String, sessdata: String, biliJct: String) {
+    guard !id.isEmpty else { return }
+    var lists = loadSavedAccountLists()
+    let values = [id, md5, sessdata, biliJct]
+    let matches = lists[0].indices.filter { lists[0][$0] == id }
+    if let firstMatch = matches.first {
+        for column in lists.indices where firstMatch < lists[column].count {
+            lists[column][firstMatch] = values[column]
+        }
+        for duplicate in matches.dropFirst().reversed() {
+            for column in lists.indices where duplicate < lists[column].count {
+                lists[column].remove(at: duplicate)
+            }
+        }
+    } else {
+        for column in lists.indices {
+            lists[column].append(values[column])
         }
     }
+    storeSavedAccountLists(lists)
+}
+
+/// Removes every saved row for the UID (old versions could store duplicates).
+func removeCurrentAccountFromSavedList(_ uid: String) {
+    guard !uid.isEmpty else { return }
+    var lists = loadSavedAccountLists()
+    let removedIndices = Set(lists[0].indices.filter { lists[0][$0] == uid })
+    guard !removedIndices.isEmpty else { return }
+    for column in lists.indices {
+        lists[column] = lists[column].enumerated()
+            .filter { !removedIndices.contains($0.offset) }
+            .map { $0.element }
+    }
+    storeSavedAccountLists(lists)
 }
 
 var appSemanticVersion: String {

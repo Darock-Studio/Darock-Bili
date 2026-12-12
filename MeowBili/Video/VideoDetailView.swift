@@ -625,23 +625,19 @@ struct VideoDetailView: View {
                                                             "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                                                         ]
                                                         guard let cidString = videoPages[i]["CID"], let cidValue = Int64(cidString) else { return }
-                                                        videoCID = cidValue
                                                         requestJSON("https://api.bilibili.com/x/player/playurl?bvid=\(videoDetails["BV"]!)&cid=\(cidString)&qn=\(sessdata == "" ? 64 : 80)", headers: headers) { respJson, isSuccess in
-                                                            if isSuccess {
-                                                                if !CheckBApiError(from: respJson) { return }
-                                                                if let playURL = respJson["data"]["durl"][0]["url"].string {
-                                                                    videoLink = playURL.replacingOccurrences(of: "\\u0026", with: "&")
-                                                                }
-                                                                videoBvid = videoDetails["BV"]!
-                                                                playingPageIndex = i
+                                                            guard isSuccess, CheckBApiError(from: respJson),
+                                                                  let playURL = respJson["data"]["durl"][0]["url"].string,
+                                                                  applyPlaybackSource(playURL, cid: cidValue, pageIndex: i) else {
+                                                                tipWithText("获取播放地址失败，请重试", symbol: "xmark.circle.fill")
+                                                                return
                                                             }
                                                         }
                                                     } else if videoGetterSource == "injahow" {
                                                         requestString("https://api.injahow.cn/bparse/?bv=\(videoDetails["BV"]!.dropFirst().dropFirst())&p=\(i + 1)&type=video&q=32&format=mp4&otype=url") { respStr, isSuccess in
-                                                            if isSuccess {
-                                                                videoLink = respStr
-                                                                videoBvid = videoDetails["BV"]!
-                                                                playingPageIndex = i
+                                                            guard isSuccess, applyPlaybackSource(respStr, pageIndex: i) else {
+                                                                tipWithText("获取播放地址失败，请重试", symbol: "xmark.circle.fill")
+                                                                return
                                                             }
                                                         }
                                                     }
@@ -1095,6 +1091,21 @@ struct VideoDetailView: View {
     }
     #endif
     
+    /// Applies a verified playback source atomically.
+    /// The link, CID and selected part are updated together only when the URL is
+    /// usable, so a failed playurl response can never leave the player pointing at
+    /// another part while the old stream is still playing.
+    @discardableResult
+    func applyPlaybackSource(_ rawLink: String, cid: Int64? = nil, pageIndex: Int? = nil) -> Bool {
+        let link = rawLink.replacingOccurrences(of: "\\u0026", with: "&")
+        guard !link.isEmpty else { return false }
+        videoLink = link
+        if let cid { videoCID = cid }
+        if let pageIndex { playingPageIndex = pageIndex }
+        videoBvid = videoDetails["BV"] ?? videoBvid
+        return true
+    }
+
     @inline(__always)
     func decodeVideo(isAudio: Bool = false) {
         let headers: HTTPHeaders = [
@@ -1103,43 +1114,50 @@ struct VideoDetailView: View {
         ]
         if videoGetterSource == "official" || isAudio {
             requestJSON("https://api.bilibili.com/x/web-interface/view?bvid=\(videoDetails["BV"]!)", headers: headers) { respJson, isSuccess in
-                if isSuccess {
-                    if !CheckBApiError(from: respJson) { return }
-                    guard let cid = respJson["data"]["pages"][0]["cid"].int64 else { return }
-                    requestJSON("https://api.bilibili.com/x/player/playurl?bvid=\(videoDetails["BV"]!)&cid=\(cid)&qn=\(sessdata == "" ? 64 : 80)", headers: headers) { respJson, isSuccess in
-                        if isSuccess {
-                            if !CheckBApiError(from: respJson) { return }
-                            if let playURL = respJson["data"]["durl"][0]["url"].string {
-                                videoLink = playURL.replacingOccurrences(of: "\\u0026", with: "&")
-                            }
-                            videoCID = cid
-                            videoBvid = videoDetails["BV"]!
-                            #if !os(watchOS)
-                            isDecoded = true
-                            #else
-                            if !isAudio {
-                                isVideoPlayerPresented = true
-                            } else {
-                                playAudio(url: videoLink, id: videoDetails["BV"]!)
-                            }
-                            isLoading = false
-                            #endif
-                        }
+                guard isSuccess, CheckBApiError(from: respJson),
+                      let cid = respJson["data"]["pages"][0]["cid"].int64 else {
+                    #if os(watchOS)
+                    isLoading = false
+                    #endif
+                    return
+                }
+                requestJSON("https://api.bilibili.com/x/player/playurl?bvid=\(videoDetails["BV"]!)&cid=\(cid)&qn=\(sessdata == "" ? 64 : 80)", headers: headers) { respJson, isSuccess in
+                    guard isSuccess, CheckBApiError(from: respJson),
+                          let playURL = respJson["data"]["durl"][0]["url"].string,
+                          applyPlaybackSource(playURL, cid: cid) else {
+                        #if os(watchOS)
+                        isLoading = false
+                        #endif
+                        tipWithText("获取播放地址失败，请重试", symbol: "xmark.circle.fill")
+                        return
                     }
+                    #if !os(watchOS)
+                    isDecoded = true
+                    #else
+                    if !isAudio {
+                        isVideoPlayerPresented = true
+                    } else {
+                        playAudio(url: videoLink, id: videoDetails["BV"]!)
+                    }
+                    isLoading = false
+                    #endif
                 }
             }
         } else if videoGetterSource == "injahow" {
             requestString("https://api.injahow.cn/bparse/?bv=\(videoDetails["BV"]!.dropFirst().dropFirst())&p=1&type=video&q=80&format=mp4&otype=url") { respStr, isSuccess in
-                if isSuccess {
-                    videoLink = respStr
-                    videoBvid = videoDetails["BV"]!
-                    #if !os(watchOS)
-                    isDecoded = true
-                    #else
-                    isVideoPlayerPresented = true
+                guard isSuccess, applyPlaybackSource(respStr) else {
+                    #if os(watchOS)
                     isLoading = false
                     #endif
+                    tipWithText("获取播放地址失败，请重试", symbol: "xmark.circle.fill")
+                    return
                 }
+                #if !os(watchOS)
+                isDecoded = true
+                #else
+                isVideoPlayerPresented = true
+                isLoading = false
+                #endif
             }
         }
     }
@@ -1299,20 +1317,18 @@ struct VideoDetailView: View {
                                     "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                                 ]
                                 requestJSON("https://api.bilibili.com/x/web-interface/view?bvid=\(videoDetails["BV"]!)", headers: headers) { respJson, isSuccess in
-                                    if isSuccess {
-                                        if !CheckBApiError(from: respJson) { return }
-                                        guard let cid = respJson["data"]["pages"][i]["cid"].int64 else { return }
-                                        videoCID = cid
-                                        requestJSON("https://api.bilibili.com/x/player/playurl?bvid=\(videoDetails["BV"]!)&cid=\(cid)&qn=\(sessdata == "" ? 64 : 80)", headers: headers) { respJson, isSuccess in
-                                            if isSuccess {
-                                                if !CheckBApiError(from: respJson) { return }
-                                                if let playURL = respJson["data"]["durl"][0]["url"].string {
-                                                    VideoDownloadView.downloadLink = playURL.replacingOccurrences(of: "\\u0026", with: "&")
-                                                }
-                                                VideoDownloadView.downloadCID = videoCID
-                                                isDownloadPresented = true
-                                            }
+                                    guard isSuccess, CheckBApiError(from: respJson),
+                                          let cid = respJson["data"]["pages"][i]["cid"].int64 else { return }
+                                    requestJSON("https://api.bilibili.com/x/player/playurl?bvid=\(videoDetails["BV"]!)&cid=\(cid)&qn=\(sessdata == "" ? 64 : 80)", headers: headers) { respJson, isSuccess in
+                                        guard isSuccess, CheckBApiError(from: respJson),
+                                              let playURL = respJson["data"]["durl"][0]["url"].string,
+                                              !playURL.isEmpty else {
+                                            tipWithText("获取播放地址失败，请重试", symbol: "xmark.circle.fill")
+                                            return
                                         }
+                                        VideoDownloadView.downloadLink = playURL.replacingOccurrences(of: "\\u0026", with: "&")
+                                        VideoDownloadView.downloadCID = cid
+                                        isDownloadPresented = true
                                     }
                                 }
                             }, label: {
@@ -1329,6 +1345,18 @@ struct VideoDetailView: View {
             })
         }
         
+        /// Same contract as `VideoDetailView.applyPlaybackSource`: the page's link and
+        /// CID are committed together, and never when the response has no usable URL.
+        @discardableResult
+        func applyPlaybackSource(_ rawLink: String, cid: Int64? = nil) -> Bool {
+            let link = rawLink.replacingOccurrences(of: "\\u0026", with: "&")
+            guard !link.isEmpty else { return false }
+            videoLink = link
+            if let cid { videoCID = cid }
+            videoBvid = videoDetails["BV"] ?? videoBvid
+            return true
+        }
+        
         @inline(__always)
         func decodeVideo(forPageIndex pageIndex: Int? = nil) {
             let headers: HTTPHeaders = [
@@ -1337,31 +1365,33 @@ struct VideoDetailView: View {
             ]
             if videoGetterSource == "official" {
                 requestJSON("https://api.bilibili.com/x/web-interface/view?bvid=\(videoDetails["BV"]!)", headers: headers) { respJson, isSuccess in
-                    if isSuccess {
-                        if !CheckBApiError(from: respJson) { return }
-                        guard let cid = respJson["data"]["pages"][pageIndex ?? 0]["cid"].int64 else { return }
-                        requestJSON("https://api.bilibili.com/x/player/playurl?bvid=\(videoDetails["BV"]!)&cid=\(cid)&qn=\(sessdata == "" ? 64 : 80)", headers: headers) { respJson, isSuccess in
-                            if isSuccess {
-                                if !CheckBApiError(from: respJson) { return }
-                                if let playURL = respJson["data"]["durl"][0]["url"].string {
-                                    videoLink = playURL.replacingOccurrences(of: "\\u0026", with: "&")
-                                }
-                                videoCID = cid
-                                videoBvid = videoDetails["BV"]!
-                                isVideoPlayerPresented = true
-                                isLoading = false
-                            }
+                    guard isSuccess, CheckBApiError(from: respJson),
+                          let cid = respJson["data"]["pages"][pageIndex ?? 0]["cid"].int64 else {
+                        isLoading = false
+                        tipWithText("获取视频信息失败", symbol: "xmark.circle.fill")
+                        return
+                    }
+                    requestJSON("https://api.bilibili.com/x/player/playurl?bvid=\(videoDetails["BV"]!)&cid=\(cid)&qn=\(sessdata == "" ? 64 : 80)", headers: headers) { respJson, isSuccess in
+                        guard isSuccess, CheckBApiError(from: respJson),
+                              let playURL = respJson["data"]["durl"][0]["url"].string,
+                              applyPlaybackSource(playURL, cid: cid) else {
+                            isLoading = false
+                            tipWithText("获取播放地址失败，请重试", symbol: "xmark.circle.fill")
+                            return
                         }
+                        isVideoPlayerPresented = true
+                        isLoading = false
                     }
                 }
             } else if videoGetterSource == "injahow" {
                 requestString("https://api.injahow.cn/bparse/?bv=\(videoDetails["BV"]!.dropFirst().dropFirst())&p=\((pageIndex ?? 0) + 1)&type=video&q=80&format=mp4&otype=url") { respStr, isSuccess in
-                    if isSuccess {
-                        videoLink = respStr
-                        videoBvid = videoDetails["BV"]!
-                        isVideoPlayerPresented = true
+                    guard isSuccess, applyPlaybackSource(respStr) else {
                         isLoading = false
+                        tipWithText("获取播放地址失败，请重试", symbol: "xmark.circle.fill")
+                        return
                     }
+                    isVideoPlayerPresented = true
+                    isLoading = false
                 }
             }
         }

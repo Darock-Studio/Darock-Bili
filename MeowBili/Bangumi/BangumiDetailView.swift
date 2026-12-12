@@ -133,13 +133,11 @@ struct BangumiDetailView: View {
                     guard !epDatas.isEmpty else { return }
                     #if !os(watchOS)
                     requestJSON("https://api.bilibili.com/pgc/player/web/playurl?ep_id=\(epDatas[0].epid)&qn=16&fnval=1", headers: headers) { respJson, isSuccess in
-                        if isSuccess {
-                            if !CheckBApiError(from: respJson) { return }
-                            if let playURL = respJson["result"]["durl"][0]["url"].string {
-                                bangumiLink = playURL.replacingOccurrences(of: "\\u0026", with: "&")
-                            }
-                            isDecoded = true
-                        }
+                        guard isSuccess, CheckBApiError(from: respJson),
+                              let playURL = respJson["result"]["durl"][0]["url"].string,
+                              !playURL.isEmpty else { return }
+                        bangumiLink = playURL.replacingOccurrences(of: "\\u0026", with: "&")
+                        isDecoded = true
                     }
                     #endif
                 }
@@ -254,18 +252,17 @@ struct BangumiDetailView: View {
                             "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                         ]
                         requestJSON("https://api.bilibili.com/pgc/player/web/v2/playurl?ep_id=\(epDatas[i].epid)&qn=32&fnval=1&session=5a90f7022988409ff9fa72a3c25cd576", headers: headers) { respJson, isSuccess in
-                            if isSuccess {
-                                debugPrint(respJson)
-                                if !CheckBApiError(from: respJson) {
-                                    isLoading = false
-                                    return
-                                }
-                                if let playURL = respJson["result"]["video_info"]["durl"][0]["url"].string {
-                                    bangumiLink = playURL.replacingOccurrences(of: "\\u0026", with: "&")
-                                }
-                                isBangumiPlayerPresented = true
+                            debugPrint(respJson)
+                            guard isSuccess, CheckBApiError(from: respJson),
+                                  let playURL = respJson["result"]["video_info"]["durl"][0]["url"].string,
+                                  !playURL.isEmpty else {
                                 isLoading = false
+                                tipWithText("获取播放地址失败，请重试", symbol: "xmark.circle.fill")
+                                return
                             }
+                            bangumiLink = playURL.replacingOccurrences(of: "\\u0026", with: "&")
+                            isBangumiPlayerPresented = true
+                            isLoading = false
                         }
                     }, label: {
                         Text(epDatas[i].longTitle)
@@ -278,7 +275,6 @@ struct BangumiDetailView: View {
                     HStack {
                         ForEach(0..<epDatas.count, id: \.self) { i in
                             Button(action: {
-                                playingPageIndex = i
                                 let headers: HTTPHeaders = [
                                     "cookie": "SESSDATA=\(sessdata)",
                                     "Referer": "https://www.bilibili.com/bangumi/play/ep\(epDatas[i].epid)",
@@ -288,12 +284,14 @@ struct BangumiDetailView: View {
                                     "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                                 ]
                                 requestJSON("https://api.bilibili.com/pgc/player/web/v2/playurl?ep_id=\(epDatas[i].epid)&qn=64&fnval=1&session=5a90f7022988409ff9fa72a3c25cd576", headers: headers) { respJson, isSuccess in
-                                    if isSuccess {
-                                        if !CheckBApiError(from: respJson) { return }
-                                        if let playURL = respJson["result"]["video_info"]["durl"][0]["url"].string {
-                                            bangumiLink = playURL.replacingOccurrences(of: "\\u0026", with: "&")
-                                        }
+                                    guard isSuccess, CheckBApiError(from: respJson),
+                                          let playURL = respJson["result"]["video_info"]["durl"][0]["url"].string,
+                                          !playURL.isEmpty else {
+                                        tipWithText("获取播放地址失败，请重试", symbol: "xmark.circle.fill")
+                                        return
                                     }
+                                    bangumiLink = playURL.replacingOccurrences(of: "\\u0026", with: "&")
+                                    playingPageIndex = i
                                 }
                             }, label: {
                                 HStack {
