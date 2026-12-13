@@ -27,29 +27,36 @@ struct DynamicDetailView: View {
     @AppStorage("DedeUserID__ckMd5") private var dedeUserID__ckMd5 = ""
     @AppStorage("SESSDATA") private var sessdata = ""
     @AppStorage("bili_jct") private var biliJct = ""
-    @State private var isDynamicImagePresented = [Bool]()
+    @State private var previewImage: DynamicPreviewImage?
     @State private var isCommentsAvailable = false
     var body: some View {
+        let dynType = (dynamicDetails["Type"] as? BiliDynamicType) ?? .text
+        let senderID = (dynamicDetails["SenderID"] as? String) ?? ""
+        let senderPic = (dynamicDetails["SenderPic"] as? String) ?? ""
+        let senderName = (dynamicDetails["SenderName"] as? String) ?? ""
+        let sendTimeStr = (dynamicDetails["SendTimeStr"] as? String) ?? ""
+        let withText = (dynamicDetails["WithText"] as? String) ?? ""
+        let dynamicID = (dynamicDetails["DynamicID"] as? String) ?? ""
         TabView {
             ScrollView {
-                VStack {
-                    NavigationLink(destination: { UserDetailView(uid: dynamicDetails["SenderID"]! as! String) }, label: {
+                VStack(alignment: .leading, spacing: 8) {
+                    NavigationLink(destination: { UserDetailView(uid: senderID) }, label: {
                         HStack {
-                            WebImage(url: URL(string: dynamicDetails["SenderPic"]! as! String + "@60w"))
+                            WebImage(url: URL(string: senderPic + "@60w"))
                                 .resizable()
                                 .scaledToFit()
                                 .frame(width: 30, height: 30)
                                 .clipShape(Circle())
                             VStack {
                                 HStack {
-                                    Text(dynamicDetails["SenderName"]! as! String)
+                                    Text(senderName)
                                         .font(.system(size: 14, weight: .bold))
                                         .lineLimit(1)
                                     Spacer()
                                 }
                                 HStack {
-                                    Text(dynamicDetails["SendTimeStr"]! as! String + { () -> String in
-                                        switch dynamicDetails["Type"]! as! BiliDynamicType {
+                                    Text(sendTimeStr + { () -> String in
+                                        switch dynType {
                                         case .draw, .text:
                                             return ""
                                         case .video:
@@ -72,57 +79,34 @@ struct DynamicDetailView: View {
                         }
                     })
                     .buttonStyle(.plain)
-                    if dynamicDetails["WithText"]! as! String != "" {
+                    if withText != "" {
                         HStack {
                             LinkDetectText(inputURL: Binding<String>(get: {
-                                dynamicDetails["WithText"]! as! String
+                                withText
                             }, set: { _ in }))
-                            .font(.system(size: 16))
+                            .font(.system(size: 15))
                             Spacer()
                         }
                     }
-                    if dynamicDetails["Type"]! as! BiliDynamicType == .draw {
-                        if let draws = dynamicDetails["Draws"] as? [[String: String]] {
-                            #if !os(watchOS)
-                            LazyVGrid(columns: [GridItem(.fixed((UIScreen.main.bounds.width - 50) / 3)), GridItem(.fixed((UIScreen.main.bounds.width - 50) / 3)), GridItem(.fixed((UIScreen.main.bounds.width - 50) / 3))]) {
-                                ForEach(0..<draws.count, id: \.self) { j in
-                                    VStack {
-                                        NavigationLink(destination: { ImageViewerView(url: draws[j]["Src"]!) }) {
-                                            WebImage(url: URL(string: draws[j]["Src"]!), options: [.progressiveLoad])
-                                                .resizable()
-                                                .scaledToFit()
-                                                .cornerRadius(5)
-                                        }
-                                    }
-                                }
-                            }
-                            #else
-                            LazyVGrid(columns: [GridItem(.fixed(50)), GridItem(.fixed(50)), GridItem(.fixed(50))]) {
-                                ForEach(0..<draws.count, id: \.self) { i in
-                                    if isDynamicImagePresented.count > i {
-                                        WebImage(url: URL(string: draws[i]["Src"]! + "@60w_40h"), options: [.progressiveLoad])
-                                            .cornerRadius(5)
-                                            .onTapGesture {
-                                                isDynamicImagePresented[i] = true
-                                            }
-                                            .navigationDestination(isPresented: $isDynamicImagePresented[i]) {
-                                                ImageViewerView(url: draws[i]["Src"]!)
-                                            }
-                                    }
-                                }
-                            }
-                            #endif
+                    if let draws = dynamicDetails["Draws"] as? [[String: String]], !draws.isEmpty, dynType != .article {
+                        DynamicImagesGrid(draws: draws) { src in
+                            previewImage = DynamicPreviewImage(url: src)
                         }
-                    } else if dynamicDetails["Type"]! as! BiliDynamicType == .video {
+                    }
+                    if dynType == .article {
+                        if let article = dynamicDetails["Article"] as? [String: String] {
+                            DynamicArticleCard(article)
+                        }
+                    } else if dynType == .video {
                         if let archive = dynamicDetails["Archive"] as? [String: String] {
                             VideoCard(archive)
                         }
-                    } else if dynamicDetails["Type"]! as! BiliDynamicType == .live {
+                    } else if dynType == .live {
                         if let liveInfo = dynamicDetails["Live"] as? [String: String] {
                             NavigationLink(destination: { LiveDetailView(liveDetails: liveInfo) }, label: {
                                 VStack {
                                     HStack {
-                                        WebImage(url: URL(string: liveInfo["Cover"]! + "@50w")!, options: [.progressiveLoad, .scaleDownLargeImages])
+                                        WebImage(url: URL(string: (liveInfo["Cover"] ?? "") + "@50w"), options: [.progressiveLoad, .scaleDownLargeImages])
                                             .placeholder {
                                                 RoundedRectangle(cornerRadius: 7)
                                                     .frame(width: 50)
@@ -130,146 +114,112 @@ struct DynamicDetailView: View {
                                                     .redacted(reason: .placeholder)
                                             }
                                             .cornerRadius(7)
-                                        Text(liveInfo["Title"]!)
+                                        Text(liveInfo["Title"] ?? "")
                                             .font(.system(size: 14, weight: .bold))
                                             .lineLimit(2)
                                         Spacer()
                                     }
                                     HStack {
-                                        Text("\(liveInfo["Type"]!) · \(liveInfo["ViewStr"]!)")
+                                        Text("\(liveInfo["Type"] ?? "") · \(liveInfo["ViewStr"] ?? "")")
                                         Spacer()
                                     }
                                     .lineLimit(1)
                                     .font(.system(size: 11))
                                     .foregroundColor(.gray)
                                 }
+                                #if os(watchOS)
+                                .padding(8)
+                                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                                #endif
                             })
+                            #if os(watchOS)
+                            .buttonStyle(.plain)
+                            #else
                             .buttonBorderShape(.roundedRectangle(radius: 14))
+                            #endif
                         }
-                    } else if dynamicDetails["Type"]! as! BiliDynamicType == .forward {
-                        if let origData = dynamicDetails["Forward"] as? [String: Any?]? {
-                            if let orig = origData {
+                    } else if dynType == .forward {
+                        if let orig = dynamicDetails["Forward"] as? [String: Any?] {
+                            let origType = (orig["Type"] as? BiliDynamicType) ?? .text
+                            let origPic = (orig["SenderPic"] as? String) ?? ""
+                            let origName = (orig["SenderName"] as? String) ?? ""
+                            let origTime = (orig["SendTimeStr"] as? String) ?? ""
+                            let origText = (orig["WithText"] as? String) ?? ""
+                            VStack(alignment: .leading, spacing: 6) {
                                 NavigationLink(destination: { DynamicDetailView(dynamicDetails: orig) }, label: {
-                                    VStack {
+                                    VStack(alignment: .leading, spacing: 4) {
                                         HStack {
-                                            WebImage(url: URL(string: orig["SenderPic"]! as! String + "@30w"), options: [.progressiveLoad])
+                                            WebImage(url: URL(string: origPic + "@60w"), options: [.progressiveLoad])
+                                                .resizable()
+                                                .scaledToFit()
+                                                .frame(width: 24, height: 24)
                                                 .clipShape(Circle())
-                                            VStack {
-                                                HStack {
-                                                    Text(orig["SenderName"]! as! String)
-                                                        .font(.system(size: 14, weight: .bold))
-                                                        .lineLimit(1)
-                                                    Spacer()
-                                                }
-                                                HStack {
-                                                    Text(orig["SendTimeStr"]! as! String + { () -> String in
-                                                        switch orig["Type"]! as! BiliDynamicType {
-                                                        case .draw, .text:
-                                                            return ""
-                                                        case .video:
-                                                            return "投稿了视频"
-                                                        case .live:
-                                                            return "直播了"
-                                                        case .forward:
-                                                            return "转发动态"
-                                                        case .article:
-                                                            return "投稿了专栏"
-                                                        }
-                                                    }())
-                                                    .font(.system(size: 10))
-                                                    .foregroundColor(.gray)
+                                            VStack(alignment: .leading) {
+                                                Text(origName)
+                                                    .font(.system(size: 13, weight: .bold))
                                                     .lineLimit(1)
-                                                    Spacer()
-                                                }
+                                                Text(origTime + { () -> String in
+                                                    switch origType {
+                                                    case .draw, .text:
+                                                        return ""
+                                                    case .video:
+                                                        return " · 投稿了视频"
+                                                    case .live:
+                                                        return " · 直播了"
+                                                    case .forward:
+                                                        return " · 转发动态"
+                                                    case .article:
+                                                        return " · 投稿了专栏"
+                                                    }
+                                                }())
+                                                .font(.system(size: 10))
+                                                .foregroundColor(.gray)
+                                                .lineLimit(1)
                                             }
                                             Spacer()
                                         }
-                                        if orig["WithText"]! as! String != "" {
-                                            HStack {
-                                                LinkDetectText(inputURL: Binding<String>(get: {
-                                                    orig["WithText"]! as! String
-                                                }, set: { _ in }))
-                                                .font(.system(size: 16))
-                                                    .lineLimit(5)
-                                                Spacer()
-                                            }
-                                        }
-                                        if orig["Type"]! as! BiliDynamicType == .draw {
-                                            if let draws = orig["Draws"] as? [[String: String]] {
-                                                #if !os(watchOS)
-                                                LazyVGrid(columns: [GridItem(.fixed((UIScreen.main.bounds.width - 50) / 3)), GridItem(.fixed((UIScreen.main.bounds.width - 50) / 3)), GridItem(.fixed((UIScreen.main.bounds.width - 50) / 3))]) {
-                                                    ForEach(0..<draws.count, id: \.self) { j in
-                                                        VStack {
-                                                            NavigationLink(destination: { ImageViewerView(url: draws[j]["Src"]!) }) {
-                                                                WebImage(url: URL(string: draws[j]["Src"]!), options: [.progressiveLoad])
-                                                                    .resizable()
-                                                                    .scaledToFit()
-                                                                    .cornerRadius(5)
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                                #else
-                                                LazyVGrid(columns: [GridItem(.fixed(50)), GridItem(.fixed(50)), GridItem(.fixed(50))]) {
-                                                    ForEach(0..<draws.count, id: \.self) { i in
-                                                        if isDynamicImagePresented.count > i {
-                                                            WebImage(url: URL(string: draws[i]["Src"]! + "@60w_40h"), options: [.progressiveLoad])
-                                                                .cornerRadius(5)
-                                                                .onTapGesture {
-                                                                    isDynamicImagePresented[i] = true
-                                                                }
-                                                                .navigationDestination(isPresented: $isDynamicImagePresented[i]) {
-                                                                    ImageViewerView(url: draws[i]["Src"]!)
-                                                                }
-                                                        }
-                                                    }
-                                                }
-                                                #endif
-                                            }
-                                        } else if orig["Type"]! as! BiliDynamicType == .video {
-                                            if let archive = orig["Archive"] as? [String: String] {
-                                                VideoCard(archive)
-                                                    .disabled(true)
-                                            }
-                                        } else if orig["Type"]! as! BiliDynamicType == .live {
-                                            if let liveInfo = orig["Live"] as? [String: String] {
-                                                NavigationLink(destination: { LiveDetailView(liveDetails: liveInfo) }, label: {
-                                                    VStack {
-                                                        HStack {
-                                                            WebImage(url: URL(string: liveInfo["Cover"]! + "@50w")!, options: [.progressiveLoad, .scaleDownLargeImages])
-                                                                .placeholder {
-                                                                    RoundedRectangle(cornerRadius: 7)
-                                                                        .frame(width: 50)
-                                                                        .foregroundColor(Color(hex: 0x3D3D3D))
-                                                                        .redacted(reason: .placeholder)
-                                                                }
-                                                                .cornerRadius(7)
-                                                            Text(liveInfo["Title"]!)
-                                                                .font(.system(size: 14, weight: .bold))
-                                                                .lineLimit(2)
-                                                            Spacer()
-                                                        }
-                                                        HStack {
-                                                            Text("\(liveInfo["Type"]!) · \(liveInfo["ViewStr"]!)")
-                                                            Spacer()
-                                                        }
-                                                        .lineLimit(1)
-                                                        .font(.system(size: 11))
-                                                        .foregroundColor(.gray)
-                                                    }
-                                                })
-                                                .buttonBorderShape(.roundedRectangle(radius: 14))
-                                                .disabled(true)
-                                            }
+                                        if origText != "" {
+                                            Text(origText)
+                                                .font(.system(size: 14))
+                                                .lineLimit(5)
+                                                .multilineTextAlignment(.leading)
                                         }
                                     }
                                 })
-                                .buttonBorderShape(.roundedRectangle(radius: 14))
+                                .buttonStyle(.plain)
+                                if let draws = orig["Draws"] as? [[String: String]], !draws.isEmpty, origType != .article {
+                                    DynamicImagesGrid(draws: draws) { src in
+                                        previewImage = DynamicPreviewImage(url: src)
+                                    }
+                                }
+                                if origType == .article, let article = orig["Article"] as? [String: String] {
+                                    DynamicArticleCard(article)
+                                } else if origType == .video, let archive = orig["Archive"] as? [String: String] {
+                                    VideoCard(archive)
+                                } else if origType == .live, let liveInfo = orig["Live"] as? [String: String] {
+                                    NavigationLink(destination: { LiveDetailView(liveDetails: liveInfo) }, label: {
+                                        HStack {
+                                            WebImage(url: URL(string: (liveInfo["Cover"] ?? "") + "@50w"), options: [.progressiveLoad, .scaleDownLargeImages])
+                                                .resizable()
+                                                .scaledToFit()
+                                                .frame(width: 44)
+                                                .cornerRadius(6)
+                                            Text(liveInfo["Title"] ?? "")
+                                                .font(.system(size: 13, weight: .bold))
+                                                .lineLimit(2)
+                                            Spacer()
+                                        }
+                                    })
+                                    .buttonStyle(.plain)
+                                }
                             }
+                            .padding(8)
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
                         }
                     }
                 }
-                .padding()
+                .padding(.horizontal, 6)
+                .padding(.bottom, 12)
             }
             .navigationTitle("动态详情")
             .navigationBarTitleDisplayMode(.inline)
@@ -278,7 +228,7 @@ struct DynamicDetailView: View {
                 Label("内容", systemImage: "shippingbox.fill")
             }
             if isCommentsAvailable {
-                CommentsView(oid: dynamicDetails["DynamicID"]! as! String, type: (dynamicDetails["Type"]! as! BiliDynamicType) == .draw ? 11 : 17)
+                CommentsView(oid: dynamicID, type: dynType == .draw ? 11 : 17)
                     .navigationTitle("动态评论")
                     .navigationBarTitleDisplayMode(.inline)
                     .tag(2)
@@ -287,12 +237,16 @@ struct DynamicDetailView: View {
                     }
             }
         }
+        .sheet(item: $previewImage) { img in
+            ImageViewerView(url: img.url)
+        }
         .onAppear {
+            guard !dynamicID.isEmpty else { return }
             let headers: HTTPHeaders = [
-                "cookie": "SESSDATA=\(sessdata);",
+                "cookie": "SESSDATA=\(sessdata); buvid3=\(globalBuvid3); buvid4=\(globalBuvid4)",
                 "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
             ]
-            requestJSON("https://api.bilibili.com/x/v2/reply?type=\((dynamicDetails["Type"]! as! BiliDynamicType) == .draw ? 11 : 17)&oid=\(dynamicDetails["DynamicID"]! as! String)&sort=1&ps=20&pn=1", headers: headers) { respJson, isSuccess in
+            requestJSON("https://api.bilibili.com/x/v2/reply?type=\(dynType == .draw ? 11 : 17)&oid=\(dynamicID)&sort=1&ps=20&pn=1", headers: headers) { respJson, isSuccess in
                 if isSuccess {
                     if CheckBApiError(from: respJson, noTip: true) {
                         isCommentsAvailable = true

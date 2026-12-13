@@ -17,6 +17,7 @@
 //===----------------------------------------------------------------------===//
 
 import AVKit
+import Network
 import SwiftUI
 import Dynamic
 import Combine
@@ -26,6 +27,356 @@ import AVFoundation
 import DarockFoundation
 #if !os(watchOS)
 import AZVideoPlayer
+#else
+import WatchKit
+#endif
+
+private struct ParsedDanmaku: Identifiable {
+    let id: Int
+    let appear: Double
+    let type: Int
+    let color: Int
+    let text: String
+}
+
+/// watchOS 原生本地回环流媒体代理（127.0.0.1）：
+/// 自动为 B 站在线视频流注入 Referer / User-Agent / Origin 并在 302 跳转时保留请求头与 Range 分片，
+/// 解决 watchOS 上 AVAssetResourceLoader 不可用及 AVPlayer 直连 B 站 CDN 返回 HTTP 403 的问题。
+final class BiliLocalStreamProxy: NSObject, URLSessionDataDelegate {
+    private final class ProxySession {
+        let connection: NWConnection
+        var task: URLSessionDataTask?
+        var rangeHeader: String?
+        var isHeadRequest = false
+        var headersSent = false
+        var requestBuffer = Data()
+        var isClosed = false
+
+        init(connection: NWConnection) {
+            self.connection = connection
+        }
+    }
+
+    private let originalURL: URL
+    private let headers: [String: String]
+    private let queue = DispatchQueue(label: "com.darock.DarockBili.LocalStreamProxy")
+    private var listener: NWListener?
+    private var sessionsByTaskId = [Int: ProxySession]()
+    private var activeConnections = [ObjectIdentifier: ProxySession]()
+    private var didFinishStart = false
+
+    private lazy var urlSession: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.timeoutIntervalForRequest = 20
+        config.timeoutIntervalForResource = 300
+        let delegateQueue = OperationQueue()
+        delegateQueue.underlyingQueue = queue
+        delegateQueue.maxConcurrentOperationCount = 1
+        return URLSession(configuration: config, delegate: self, delegateQueue: delegateQueue)
+    }()
+
+    init(originalURL: URL, headers: [String: String]) {
+        self.originalURL = originalURL
+        self.headers = headers
+        super.init()
+    }
+
+    func start(completion: @escaping (URL?) -> Void) {
+        queue.async { [weak self] in
+            guard let self else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            do {
+                let params = NWParameters.tcp
+                params.allowLocalEndpointReuse = true
+                params.requiredLocalEndpoint = NWEndpoint.hostPort(host: NWEndpoint.Host("127.0.0.1"), port: .any)
+                let listener = try NWListener(using: params)
+                self.listener = listener
+
+                listener.stateUpdateHandler = { [weak self] state in
+                    guard let self else { return }
+                    switch state {
+                    case .ready:
+                        if !self.didFinishStart {
+                            self.didFinishStart = true
+                            if let port = listener.port?.rawValue,
+                               let localURL = URL(string: "http://127.0.0.1:\(port)/video.mp4") {
+                                DispatchQueue.main.async { completion(localURL) }
+                            } else {
+                                DispatchQueue.main.async { completion(nil) }
+                            }
+                        }
+                    case .failed, .cancelled:
+                        if !self.didFinishStart {
+                            self.didFinishStart = true
+                            DispatchQueue.main.async { completion(nil) }
+                        }
+                    default:
+                        break
+                    }
+                }
+
+                listener.newConnectionHandler = { [weak self] connection in
+                    self?.handleNewConnection(connection)
+                }
+
+                listener.start(queue: self.queue)
+            } catch {
+                if !self.didFinishStart {
+                    self.didFinishStart = true
+                    DispatchQueue.main.async { completion(nil) }
+                }
+            }
+        }
+    }
+
+    func invalidate() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.listener?.cancel()
+            self.listener = nil
+            for (_, session) in self.activeConnections {
+                session.isClosed = true
+                session.task?.cancel()
+                session.connection.cancel()
+            }
+            self.activeConnections.removeAll()
+            self.sessionsByTaskId.removeAll()
+            self.urlSession.invalidateAndCancel()
+        }
+    }
+
+    private func handleNewConnection(_ connection: NWConnection) {
+        let proxySession = ProxySession(connection: connection)
+        let key = ObjectIdentifier(connection)
+        activeConnections[key] = proxySession
+
+        connection.stateUpdateHandler = { [weak self, weak proxySession] state in
+            guard let self, let proxySession else { return }
+            switch state {
+            case .failed, .cancelled:
+                self.cleanupSession(proxySession)
+            default:
+                break
+            }
+        }
+
+        connection.start(queue: queue)
+        receiveRequestHeaders(for: proxySession)
+    }
+
+    private func receiveRequestHeaders(for proxySession: ProxySession) {
+        proxySession.connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] data, _, isComplete, error in
+            guard let self, !proxySession.isClosed else { return }
+            if let data, !data.isEmpty {
+                proxySession.requestBuffer.append(data)
+            }
+            if let headerEnd = proxySession.requestBuffer.range(of: Data("\r\n\r\n".utf8)) {
+                let headerData = proxySession.requestBuffer.subdata(in: 0..<headerEnd.lowerBound)
+                self.startUpstreamRequest(for: proxySession, rawHeaderData: headerData)
+                return
+            }
+            if error != nil || isComplete || proxySession.requestBuffer.count > 32768 {
+                self.cleanupSession(proxySession)
+                return
+            }
+            self.receiveRequestHeaders(for: proxySession)
+        }
+    }
+
+    private func startUpstreamRequest(for proxySession: ProxySession, rawHeaderData: Data) {
+        let headerString = String(data: rawHeaderData, encoding: .utf8) ?? ""
+        let lines = headerString.components(separatedBy: "\r\n")
+        let requestLine = lines.first ?? "GET / HTTP/1.1"
+        proxySession.isHeadRequest = requestLine.uppercased().hasPrefix("HEAD ")
+
+        var rangeHeader: String?
+        for line in lines.dropFirst() {
+            if let colonIdx = line.firstIndex(of: ":") {
+                let name = line[..<colonIdx].trimmingCharacters(in: .whitespaces).lowercased()
+                let value = line[line.index(after: colonIdx)...].trimmingCharacters(in: .whitespaces)
+                if name == "range" && !value.isEmpty {
+                    rangeHeader = value
+                }
+            }
+        }
+        proxySession.rangeHeader = rangeHeader
+
+        var request = URLRequest(url: originalURL)
+        request.httpMethod = proxySession.isHeadRequest ? "HEAD" : "GET"
+        for (key, value) in headers {
+            request.setValue(value, forHTTPHeaderField: key)
+        }
+        if let rangeHeader {
+            request.setValue(rangeHeader, forHTTPHeaderField: "Range")
+        }
+
+        let task = urlSession.dataTask(with: request)
+        proxySession.task = task
+        sessionsByTaskId[task.taskIdentifier] = proxySession
+        task.resume()
+    }
+
+    private func cleanupSession(_ proxySession: ProxySession) {
+        if proxySession.isClosed { return }
+        proxySession.isClosed = true
+        if let task = proxySession.task {
+            sessionsByTaskId.removeValue(forKey: task.taskIdentifier)
+            task.cancel()
+            proxySession.task = nil
+        }
+        activeConnections.removeValue(forKey: ObjectIdentifier(proxySession.connection))
+        proxySession.connection.cancel()
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        var redirected = request
+        for (key, value) in headers {
+            redirected.setValue(value, forHTTPHeaderField: key)
+        }
+        if let proxySession = sessionsByTaskId[task.taskIdentifier],
+           let rangeHeader = proxySession.rangeHeader {
+            redirected.setValue(rangeHeader, forHTTPHeaderField: "Range")
+        }
+        completionHandler(redirected)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        guard let proxySession = sessionsByTaskId[dataTask.taskIdentifier], !proxySession.isClosed else {
+            completionHandler(.cancel)
+            return
+        }
+        guard let httpResp = response as? HTTPURLResponse else {
+            cleanupSession(proxySession)
+            completionHandler(.cancel)
+            return
+        }
+        let statusCode = httpResp.statusCode
+        let statusText: String
+        switch statusCode {
+        case 200: statusText = "OK"
+        case 206: statusText = "Partial Content"
+        case 403: statusText = "Forbidden"
+        case 404: statusText = "Not Found"
+        case 416: statusText = "Range Not Satisfiable"
+        default: statusText = HTTPURLResponse.localizedString(forStatusCode: statusCode)
+        }
+
+        var responseLines = [
+            "HTTP/1.1 \(statusCode) \(statusText)",
+            "Content-Type: \(httpResp.value(forHTTPHeaderField: "Content-Type") ?? "video/mp4")",
+            "Accept-Ranges: bytes",
+            "Connection: close"
+        ]
+        if let contentLength = httpResp.value(forHTTPHeaderField: "Content-Length") {
+            responseLines.append("Content-Length: \(contentLength)")
+        } else if httpResp.expectedContentLength >= 0 {
+            responseLines.append("Content-Length: \(httpResp.expectedContentLength)")
+        }
+        if let contentRange = httpResp.value(forHTTPHeaderField: "Content-Range") {
+            responseLines.append("Content-Range: \(contentRange)")
+        }
+
+        let headerPayload = Data((responseLines.joined(separator: "\r\n") + "\r\n\r\n").utf8)
+        proxySession.headersSent = true
+        let isHead = proxySession.isHeadRequest
+        proxySession.connection.send(content: headerPayload, isComplete: isHead, completion: .contentProcessed { [weak self, weak proxySession] error in
+            guard let self, let proxySession else { return }
+            if error != nil || isHead {
+                self.cleanupSession(proxySession)
+            }
+        })
+        completionHandler(isHead ? .cancel : .allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard let proxySession = sessionsByTaskId[dataTask.taskIdentifier], !proxySession.isClosed else { return }
+        proxySession.connection.send(content: data, completion: .contentProcessed { [weak self, weak proxySession] error in
+            guard let self, let proxySession else { return }
+            if error != nil {
+                self.cleanupSession(proxySession)
+            }
+        })
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let proxySession = sessionsByTaskId.removeValue(forKey: task.taskIdentifier) else { return }
+        proxySession.task = nil
+        if proxySession.isClosed { return }
+        if !proxySession.headersSent {
+            let errResp = Data("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8)
+            proxySession.connection.send(content: errResp, isComplete: true, completion: .contentProcessed { [weak self, weak proxySession] _ in
+                if let proxySession { self?.cleanupSession(proxySession) }
+            })
+        } else {
+            proxySession.connection.send(content: nil, isComplete: true, completion: .contentProcessed { [weak self, weak proxySession] _ in
+                if let proxySession { self?.cleanupSession(proxySession) }
+            })
+        }
+    }
+}
+
+#if os(watchOS)
+private struct WatchDanmakuOverlayView: View {
+    let danmakus: [ParsedDanmaku]
+    let currentTime: Double
+    let isShowNormal: Bool
+    let isShowTop: Bool
+    let isShowBottom: Bool
+
+    var body: some View {
+        let screenWidth = WKInterfaceDevice.current().screenBounds.width
+        let visibleScroll = isShowNormal ? danmakus.filter {
+            ($0.type == 1 || $0.type == 2 || $0.type == 3)
+                && $0.appear <= currentTime + 0.5
+                && $0.appear + 8.0 > currentTime
+        } : []
+        ZStack {
+            if isShowNormal {
+                VStack(spacing: 2) {
+                    ForEach(0..<4, id: \.self) { track in
+                        ZStack(alignment: .leading) {
+                            ForEach(visibleScroll.filter { $0.id % 4 == track }) { dm in
+                                let progress = (currentTime - dm.appear) / 8.0
+                                Text(dm.text)
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundColor(Color(hex: dm.color))
+                                    .lineLimit(1)
+                                    .fixedSize()
+                                    .offset(x: screenWidth - CGFloat(progress) * (screenWidth + 180))
+                            }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 15, maxHeight: 15, alignment: .leading)
+                    }
+                    Spacer()
+                }
+                .clipped()
+            }
+            VStack {
+                if isShowTop {
+                    ForEach(danmakus.filter { $0.type == 5 && $0.appear <= currentTime && $0.appear + 4.0 > currentTime }) { dm in
+                        Text(dm.text)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(Color(hex: dm.color))
+                            .lineLimit(1)
+                    }
+                }
+                Spacer()
+                if isShowBottom {
+                    ForEach(danmakus.filter { $0.type == 4 && $0.appear <= currentTime && $0.appear + 4.0 > currentTime }) { dm in
+                        Text(dm.text)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(Color(hex: dm.color))
+                            .lineLimit(1)
+                    }
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
 #endif
 
 struct VideoPlayerView: View {
@@ -64,18 +415,19 @@ struct VideoPlayerView: View {
     @State private var playbackSpeed = 1.0
     @State private var jumpToInput = ""
     @State private var playerScale: CGFloat = 1.0
-    @State private var playerScaledOffset = CGSizeZero
-    @State private var playerScaledLastOffset = CGSizeZero
     @State private var cachedPlayerTimeControlStatus = AVPlayer.TimeControlStatus.paused
     #endif
     @State private var currentTime: Double = 0.0
     @State private var playerTimer: Timer?
     @State private var playProgressTimer: Timer?
     @State private var player = AVPlayer()
+    @State private var streamProxy: BiliLocalStreamProxy?
+    @State private var itemStatusCancellable: AnyCancellable?
     @State private var isPlaybackErrorPresented = false
+    @State private var playbackErrorMessage = "播放地址无效，请返回重试或更换解析源。"
     @State private var isFinishedInit = false
     @State private var willBeginFullScreenPresentation = false
-    @State private var showDanmakus = [[String: String]]()
+    @State private var showDanmakus = [ParsedDanmaku]()
     @State private var danmakuOffset: CGFloat = 0
     @State private var didEnterGoodVideo = false
     var body: some View {
@@ -89,18 +441,12 @@ struct VideoPlayerView: View {
                                 VStack {
                                     ForEach(0...4, id: \.self) { i in
                                         ZStack {
-                                            ForEach(0..<showDanmakus.count, id: \.self) { j in
-                                                if j % 5 == i {
-                                                    if showDanmakus[j]["Type"]! == "1" || showDanmakus[j]["Type"]! == "2" || showDanmakus[j]["Type"]! == "3" {
-                                                        if Double(showDanmakus[j]["Appear"]!)! < player.currentTime().seconds + 10 && Double(showDanmakus[j]["Appear"]!)! + 10 > player.currentTime().seconds {
-                                                            Text(showDanmakus[j]["Text"]!)
-                                                                .font(.system(size: 14))
-                                                                .foregroundColor(Color(hex: Int(showDanmakus[j]["Color"]!)!))
-                                                                .frame(maxWidth: .infinity)
-                                                                .offset(x: Double(showDanmakus[j]["Appear"]!)! * 50)
-                                                        }
-                                                    }
-                                                }
+                                            ForEach(showDanmakus.filter { $0.id % 5 == i && ($0.type == 1 || $0.type == 2 || $0.type == 3) && $0.appear < currentTime + 10 && $0.appear + 10 > currentTime }) { dm in
+                                                Text(dm.text)
+                                                    .font(.system(size: 14))
+                                                    .foregroundColor(Color(hex: dm.color))
+                                                    .frame(maxWidth: .infinity)
+                                                    .offset(x: dm.appear * 50)
                                             }
                                         }
                                     }
@@ -109,35 +455,26 @@ struct VideoPlayerView: View {
                                 .allowsHitTesting(false)
                                 .offset(x: UIScreen.main.bounds.width / 2)
                                 .offset(x: -danmakuOffset)
-                                .animation(.smooth, value: danmakuOffset)
+                                .animation(.linear(duration: 0.5), value: danmakuOffset)
                             }
                             VStack {
                                 if isShowTopDanmaku {
-                                    ForEach(0..<showDanmakus.count, id: \.self) { i in
-                                        if showDanmakus[i]["Type"]! == "5" {
-                                            if Double(showDanmakus[i]["Appear"]!)! < player.currentTime().seconds + 5 && Double(showDanmakus[i]["Appear"]!)! + 5 > player.currentTime().seconds {
-                                                Text(showDanmakus[i]["Text"]!)
-                                                    .font(.system(size: 14))
-                                                    .foregroundColor(Color(hex: Int(showDanmakus[i]["Color"]!)!))
-                                            }
-                                        }
+                                    ForEach(showDanmakus.filter { $0.type == 5 && $0.appear < currentTime + 5 && $0.appear + 5 > currentTime }) { dm in
+                                        Text(dm.text)
+                                            .font(.system(size: 14))
+                                            .foregroundColor(Color(hex: dm.color))
                                     }
                                 }
                                 Spacer()
                                 if isShowBottomDanmaku {
-                                    ForEach(0..<showDanmakus.count, id: \.self) { i in
-                                        if showDanmakus[i]["Type"]! == "4" {
-                                            if Double(showDanmakus[i]["Appear"]!)! < player.currentTime().seconds + 5 && Double(showDanmakus[i]["Appear"]!)! + 5 > player.currentTime().seconds {
-                                                Text(showDanmakus[i]["Text"]!)
-                                                    .font(.system(size: 14))
-                                                    .foregroundColor(Color(hex: Int(showDanmakus[i]["Color"]!)!))
-                                            }
-                                        }
+                                    ForEach(showDanmakus.filter { $0.type == 4 && $0.appear < currentTime + 5 && $0.appear + 5 > currentTime }) { dm in
+                                        Text(dm.text)
+                                            .font(.system(size: 14))
+                                            .foregroundColor(Color(hex: dm.color))
                                     }
                                 }
                             }
                             .allowsHitTesting(false)
-                            .animation(.smooth)
                         }
                     }
                 }
@@ -145,48 +482,15 @@ struct VideoPlayerView: View {
             TabView(selection: $tabviewChoseTab) {
                 VideoPlayer(player: player)
                     .ignoresSafeArea()
-                    .withTouchZoomGesture(onPositionChange: { translation in
-                        if playerScale > 1.1 {
-                            playerScaledOffset = .init(width: playerScaledOffset.width + translation.x, height: playerScaledOffset.height + translation.y)
-                        }
-                    }, onScaleChange: { scale in
-                        if scale >= 1.0 {
-                            playerScale = scale
-                        } else {
-                            playerScale = 1.0
-                        }
-                        if scale <= 1.1 {
-                            playerScaledOffset = .zero
-                        }
-                    })
                     .overlay {
-                        ZStack {
-                            if isDanmakuEnabled {
-                                VStack {
-                                    ForEach(0...3, id: \.self) { i in
-                                        ZStack {
-                                            ForEach(0..<showDanmakus.count, id: \.self) { j in
-                                                if j % 4 == i {
-                                                    if showDanmakus[j]["Type"]! == "1" || showDanmakus[j]["Type"]! == "2" || showDanmakus[j]["Type"]! == "3" {
-                                                        if Double(showDanmakus[j]["Appear"]!)! < player.currentTime().seconds + 10 && Double(showDanmakus[j]["Appear"]!)! + 10 > player.currentTime().seconds {
-                                                            Text(showDanmakus[j]["Text"]!)
-                                                                .font(.system(size: 12))
-                                                                .foregroundColor(Color(hex: Int(showDanmakus[j]["Color"]!)!))
-                                                                .frame(maxWidth: .infinity)
-                                                                .offset(x: Double(showDanmakus[j]["Appear"]!)! * 50)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Spacer()
-                                }
-                                .allowsHitTesting(false)
-                                .offset(x: WKInterfaceDevice.current().screenBounds.width / 2)
-                                .offset(x: -danmakuOffset)
-                                .animation(.smooth, value: danmakuOffset)
-                            }
+                        if isDanmakuEnabled && !showDanmakus.isEmpty {
+                            WatchDanmakuOverlayView(
+                                danmakus: showDanmakus,
+                                currentTime: currentTime,
+                                isShowNormal: isShowNormalDanmaku,
+                                isShowTop: isShowTopDanmaku,
+                                isShowBottom: isShowBottomDanmaku
+                            )
                         }
                     }
                     .rotationEffect(.degrees(isFullScreen ? (WKInterfaceDevice.current().wristLocation == .left ? 90 : -90) : 0))
@@ -197,9 +501,6 @@ struct VideoPlayerView: View {
                     .offset(y: isFullScreen ? 19 : 0)
                     .scaleEffect(playerScale)
                     .ignoresSafeArea()
-                    .offset(playerScaledOffset)
-                    .animation(.smooth, value: cachedPlayerTimeControlStatus)
-                    .animation(.smooth, value: playerScale)
                     ._statusBarHidden(true)
                     .tag(1)
                 List {
@@ -213,6 +514,11 @@ struct VideoPlayerView: View {
                                 systemImage: isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.down.left.and.arrow.up.right"
                             )
                         })
+                        Picker("画面缩放", selection: $playerScale) {
+                            Text("1.0x").tag(CGFloat(1.0))
+                            Text("1.25x").tag(CGFloat(1.25))
+                            Text("1.5x").tag(CGFloat(1.5))
+                        }
                     } header: {
                         Text("画面")
                     }
@@ -255,7 +561,7 @@ struct VideoPlayerView: View {
                             Label("快进 10 秒", systemImage: "goforward.10")
                         })
                         Button(action: {
-                            player.seek(to: CMTime(seconds: currentTime - 10, preferredTimescale: 60000))
+                            player.seek(to: CMTime(seconds: max(0, currentTime - 10), preferredTimescale: 60000))
                         }, label: {
                             Label("快退 10 秒", systemImage: "gobackward.10")
                         })
@@ -310,35 +616,23 @@ struct VideoPlayerView: View {
         .onAppear {
             if !isFinishedInit {
                 guard let url = VideoPlaybackURL.parse(videoLink) else {
+                    playbackErrorMessage = "播放地址无效，请返回重试或更换解析源。"
                     isPlaybackErrorPresented = true
                     return
                 }
                 isFinishedInit = true
                 
                 #if os(watchOS)
-                if externalSound {
-                    // 根据 externalSound 设置配置 AVAudioSession
-                    let audioSession = AVAudioSession.sharedInstance()
-                    do {
-                        try audioSession.setCategory(.playback, mode: .default, options: [])
-                        try audioSession.setActive(true)
-                    } catch {
-                        print("Failed to configure AVAudioSession: \(error)")
-                    }
+                let audioSession = AVAudioSession.sharedInstance()
+                do {
+                    try audioSession.setCategory(.playback, mode: .moviePlayback, options: [])
+                    try audioSession.setActive(true)
+                } catch {
+                    print("Failed to configure AVAudioSession: \(error)")
                 }
                 #endif
                 
-                let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15", "Referer": "https://www.bilibili.com"]])
-                let item = AVPlayerItem(asset: asset)
-                player = AVPlayer(playerItem: item)
-                player.play()
-                
-                player.seek(to: CMTime(seconds: UserDefaults.standard.double(forKey: "\(videoBvid)\(videoCID)PlayTime"), preferredTimescale: 1))
-                
-//                if let coverData = try? Data(contentsOf: URL(string: videoDetails["Pic"] ?? "") ?? URL(string: "http://example.com")!) {
-//                    let cover = UIImage(data: coverData) ?? UIImage()
-//                    NowPlayingExtension.setPlayingInfoTitle(videoDetails["Title"]!, artist: videoDetails["UP"]!, artwork: cover)
-//                }
+                loadPlayerItem(url: url)
                 
                 let headers: HTTPHeaders = [
                     "cookie": "SESSDATA=\(sessdata)"
@@ -346,33 +640,30 @@ struct VideoPlayerView: View {
                 
                 #if !os(watchOS)
                 if isRecordHistory {
-                    AF.request("https://api.bilibili.com/x/click-interface/web/heartbeat", method: .post, parameters: ["bvid": videoBvid, "mid": dedeUserID, "type": 3, "dt": 2, "play_type": 2, "csrf": biliJct], headers: headers).response { response in
-                        debugPrint(response)
-                    }
+                    AF.request("https://api.bilibili.com/x/click-interface/web/heartbeat", method: .post, parameters: ["bvid": videoBvid, "mid": dedeUserID, "type": 3, "dt": 2, "play_type": 2, "csrf": biliJct], headers: headers).response { _ in }
                     
                     playerTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in
-                        debugPrint(player.currentTime())
                         let headers: HTTPHeaders = [
                             "cookie": "SESSDATA=\(sessdata)"
                         ]
-                        AF.request("https://api.bilibili.com/x/click-interface/web/heartbeat", method: .post, parameters: ["bvid": videoBvid, "mid": dedeUserID, "played_time": Int(player.currentTime().seconds), "type": 3, "dt": 2, "play_type": 0, "csrf": biliJct], headers: headers).response { response in
-                            debugPrint(response)
-                        }
+                        AF.request("https://api.bilibili.com/x/click-interface/web/heartbeat", method: .post, parameters: ["bvid": videoBvid, "mid": dedeUserID, "played_time": Int(player.currentTime().seconds), "type": 3, "dt": 2, "play_type": 0, "csrf": biliJct], headers: headers).response { _ in }
                     }
                 }
                 #else
                 if recordHistoryTime == "play" {
-                    AF.request("https://api.bilibili.com/x/click-interface/web/heartbeat", method: .post, parameters: ["bvid": videoBvid, "mid": dedeUserID, "type": 3, "dt": 2, "play_type": 2, "csrf": biliJct], headers: headers).response { response in
-                        debugPrint(response)
-                    }
+                    AF.request("https://api.bilibili.com/x/click-interface/web/heartbeat", method: .post, parameters: ["bvid": videoBvid, "mid": dedeUserID, "type": 3, "dt": 2, "play_type": 2, "csrf": biliJct], headers: headers).response { _ in }
                 }
                 #endif
                 
                 UpdateDanmaku()
                 
-                playProgressTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
-                    if (player.currentItem?.duration.seconds ?? 0) - player.currentTime().seconds > 10 {
-                        UserDefaults.standard.set(player.currentTime().seconds, forKey: "\(videoBvid)\(videoCID)PlayTime")
+                playProgressTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { _ in
+                    guard player.timeControlStatus == .playing else { return }
+                    let current = player.currentTime().seconds
+                    let duration = player.currentItem?.duration.seconds ?? 0
+                    guard current.isFinite, duration.isFinite, duration > 0 else { return }
+                    if duration - current > 10 {
+                        UserDefaults.standard.set(current, forKey: "\(videoBvid)\(videoCID)PlayTime")
                     } else {
                         UserDefaults.standard.removeObject(forKey: "\(videoBvid)\(videoCID)PlayTime")
                     }
@@ -393,38 +684,46 @@ struct VideoPlayerView: View {
             }
             #endif
             playerTimer?.invalidate()
+            playerTimer = nil
             playProgressTimer?.invalidate()
+            playProgressTimer = nil
+            itemStatusCancellable?.cancel()
+            itemStatusCancellable = nil
             player.pause()
-            if (player.currentItem?.duration.seconds ?? 0) - player.currentTime().seconds > 10 {
-                UserDefaults.standard.set(player.currentTime().seconds, forKey: "\(videoBvid)\(videoCID)PlayTime")
-            } else {
-                UserDefaults.standard.removeObject(forKey: "\(videoBvid)\(videoCID)PlayTime")
+            let current = player.currentTime().seconds
+            let duration = player.currentItem?.duration.seconds ?? 0
+            if current.isFinite && duration.isFinite && duration > 0 {
+                if duration - current > 10 {
+                    UserDefaults.standard.set(current, forKey: "\(videoBvid)\(videoCID)PlayTime")
+                } else {
+                    UserDefaults.standard.removeObject(forKey: "\(videoBvid)\(videoCID)PlayTime")
+                }
             }
+            player.replaceCurrentItem(with: nil)
+            streamProxy?.invalidate()
+            streamProxy = nil
         }
         .onChange(of: videoLink) {
             guard let url = VideoPlaybackURL.parse(videoLink) else {
                 player.pause()
+                playbackErrorMessage = "播放地址无效，请返回重试或更换解析源。"
                 isPlaybackErrorPresented = true
                 return
             }
             isPlaybackErrorPresented = false
-            let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15", "Referer": "https://www.bilibili.com"]])
-            let item = AVPlayerItem(asset: asset)
-            player.pause()
-            player = AVPlayer(playerItem: item)
-            player.play()
-            player.seek(to: CMTime(seconds: UserDefaults.standard.double(forKey: "\(videoBvid)\(videoCID)PlayTime"), preferredTimescale: 1))
-            
+            loadPlayerItem(url: url)
             showDanmakus.removeAll()
             danmakuOffset = 0
             UpdateDanmaku()
         }
         .onReceive(player.periodicTimePublisher()) { time in
-            danmakuOffset = time.seconds * 50
+            let secs = time.seconds
+            guard secs.isFinite else { return }
             #if !os(watchOS)
-            currentPlayTime = time.seconds
+            danmakuOffset = secs * 50
+            currentPlayTime = secs
             #endif
-            currentTime = time.seconds
+            currentTime = secs
         }
         #if !os(watchOS)
         .onChange(of: shouldPause) {
@@ -437,86 +736,130 @@ struct VideoPlayerView: View {
         .alert("无法播放视频", isPresented: $isPlaybackErrorPresented) {
             Button("好", role: .cancel) {}
         } message: {
-            Text("播放地址无效，请返回重试或更换解析源。")
+            Text(playbackErrorMessage)
         }
     }
+
+    private func loadPlayerItem(url: URL) {
+        itemStatusCancellable?.cancel()
+        streamProxy?.invalidate()
+        streamProxy = nil
+
+        let streamHeaders: [String: String] = [
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
+            "Referer": "https://www.bilibili.com/",
+            "Origin": "https://www.bilibili.com"
+        ]
+        let attachAsset: (AVURLAsset) -> Void = { asset in
+            let item = AVPlayerItem(asset: asset)
+            item.preferredForwardBufferDuration = 10
+
+            itemStatusCancellable = item.publisher(for: \.status)
+                .receive(on: DispatchQueue.main)
+                .sink { status in
+                    if status == .failed {
+                        let desc = item.error?.localizedDescription ?? "视频流加载失败，请重试"
+                        playbackErrorMessage = desc
+                        isPlaybackErrorPresented = true
+                    }
+                }
+
+            player.replaceCurrentItem(with: item)
+            let savedTime = UserDefaults.standard.double(forKey: "\(videoBvid)\(videoCID)PlayTime")
+            if savedTime > 1 {
+                player.seek(to: CMTime(seconds: savedTime, preferredTimescale: 1))
+            }
+            player.play()
+        }
+
+        #if os(watchOS)
+        let proxy = BiliLocalStreamProxy(originalURL: url, headers: streamHeaders)
+        streamProxy = proxy
+        proxy.start { localURL in
+            guard streamProxy === proxy else { return }
+            if let localURL {
+                attachAsset(AVURLAsset(url: localURL))
+            } else {
+                attachAsset(AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": streamHeaders]))
+            }
+        }
+        #else
+        attachAsset(AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": streamHeaders]))
+        #endif
+    }
     
-    @_optimize(speed)
-    @inline(__always)
     func UpdateDanmaku() {
+        guard videoCID > 0 else { return }
         AF.request("https://api.bilibili.com/x/v1/dm/list.so?oid=\(videoCID)").response { response in
-            if let respData = response.data, let danmakus = String(data: respData, encoding: .utf8) {
-                if danmakus.contains("<d p=\"") {
-                    let danmakuOnly = danmakus.split(separator: "</source>")[1].split(separator: "</i>")[0]
-                    let danmakuSpd = danmakuOnly.split(separator: "</d>")
-                    for singleDanmaku in danmakuSpd {
-                        let p = singleDanmaku.split(separator: "<d p=\"")[0].split(separator: "\"")[0]
-                        let spdP = p.split(separator: ",")
-                        var stredSpdP = [String]()
-                        for p in spdP {
-                            stredSpdP.append(String(p))
-                        }
-                        if singleDanmaku.split(separator: "\">").count < 2 {
-                            return
-                        }
-                        let danmakuText = String(singleDanmaku.split(separator: "\">")[1].split(separator: "</d>")[0])
-                        if stredSpdP[5] == "0" {
-                            showDanmakus.append(["Appear": stredSpdP[0], "Type": stredSpdP[1], "Size": stredSpdP[2], "Color": stredSpdP[3], "Text": danmakuText])
-                        }
+            guard let respData = response.data else { return }
+            DispatchQueue.global(qos: .utility).async {
+                guard let danmakus = String(data: respData, encoding: .utf8),
+                      danmakus.contains("<d p=\""),
+                      let sourceEnd = danmakus.range(of: "</source>"),
+                      let endTag = danmakus.range(of: "</i>", range: sourceEnd.upperBound..<danmakus.endIndex) else {
+                    return
+                }
+                let danmakuOnly = danmakus[sourceEnd.upperBound..<endTag.lowerBound]
+                let danmakuSpd = danmakuOnly.split(separator: "</d>")
+                var parsed = [ParsedDanmaku]()
+                parsed.reserveCapacity(min(danmakuSpd.count, 500))
+                var idx = 0
+                for singleDanmaku in danmakuSpd {
+                    guard let pStart = singleDanmaku.range(of: "<d p=\""),
+                          let attrEnd = singleDanmaku.range(of: "\">", range: pStart.upperBound..<singleDanmaku.endIndex) else {
+                        continue
                     }
-                    showDanmakus.sort { dict1, dict2 in
-                        if let time1 = dict1["Appear"], let time2 = dict2["Appear"] {
-                            return Double(time1)! < Double(time2)!
-                        }
-                        return false
+                    let attrStr = singleDanmaku[pStart.upperBound..<attrEnd.lowerBound]
+                    let parts = attrStr.split(separator: ",")
+                    guard parts.count >= 6, parts[5] == "0",
+                          let appear = Double(parts[0]),
+                          let type = Int(parts[1]),
+                          let color = Int(parts[3]) else {
+                        continue
                     }
-                    guard showDanmakus.count > 1 else { return }
-                    var removedCount = 0
-                    for i in 1..<showDanmakus.count {
-                        if showDanmakus.count - removedCount - i <= 0 {
-                            break
-                        }
-                        if (Double(showDanmakus[i]["Appear"]!)! - Double(showDanmakus[i - 1]["Appear"]!)!) < 1 {
-                            showDanmakus.remove(at: i)
-                            removedCount++
-                        }
+                    let text = String(singleDanmaku[attrEnd.upperBound...])
+                    if !text.isEmpty {
+                        parsed.append(ParsedDanmaku(id: idx, appear: appear, type: type, color: color, text: text))
+                        idx += 1
                     }
-                    removedCount = 0
-                    var previousTopDanmakuIndex: Int?
-                    var previousBottomDanmakuIndex: Int?
-                    for i in 1..<showDanmakus.count {
-                        if showDanmakus.count - removedCount - i <= 0 {
-                            break
-                        }
-                        let type = showDanmakus[i]["Type"]!
-                        if type == "5" || type == "4" {
-                            if let preIndex = type == "5" ? previousTopDanmakuIndex : previousBottomDanmakuIndex {
-                                if Double(showDanmakus[i]["Appear"]!)! - Double(showDanmakus[preIndex]["Appear"]!)! < 10 {
-                                    showDanmakus.remove(at: i)
-                                    removedCount++
-                                    continue
-                                }
-                            }
-                            { () -> UnsafeMutablePointer<Int?> in if type == "5" { &&previousTopDanmakuIndex } else { &&previousBottomDanmakuIndex } }().pointee = i
-                        }
+                }
+                parsed.sort { $0.appear < $1.appear }
+
+                var filtered = [ParsedDanmaku]()
+                var lastScrollTime: Double = -10
+                var lastTopTime: Double = -10
+                var lastBottomTime: Double = -10
+                for dm in parsed {
+                    if dm.type == 5 {
+                        if dm.appear - lastTopTime < 5 { continue }
+                        lastTopTime = dm.appear
+                    } else if dm.type == 4 {
+                        if dm.appear - lastBottomTime < 5 { continue }
+                        lastBottomTime = dm.appear
+                    } else {
+                        if dm.appear - lastScrollTime < 0.8 { continue }
+                        lastScrollTime = dm.appear
                     }
-#if !os(watchOS)
-                    if showDanmakus.count > 500 {
-                        for _ in 1...5000 {
-                            if showDanmakus.count <= 500 {
-                                break
-                            }
-                            showDanmakus.remove(at: Int.random(in: 0..<showDanmakus.count))
-                        }
+                    filtered.append(dm)
+                }
+
+                #if os(watchOS)
+                let maxCount = 150
+                #else
+                let maxCount = 400
+                #endif
+                if filtered.count > maxCount {
+                    let step = Double(filtered.count) / Double(maxCount)
+                    var sampled = [ParsedDanmaku]()
+                    sampled.reserveCapacity(maxCount)
+                    for i in 0..<maxCount {
+                        sampled.append(filtered[Int(Double(i) * step)])
                     }
-#else
-                    // Less danmakus for watch
-                    if showDanmakus.count > 200 {
-                        while showDanmakus.count > 200 {
-                            showDanmakus.remove(at: Int.random(in: 0..<showDanmakus.count))
-                        }
-                    }
-#endif
+                    filtered = sampled
+                }
+
+                DispatchQueue.main.async {
+                    self.showDanmakus = filtered
                 }
             }
         }
@@ -550,98 +893,6 @@ struct VideoPlayerView: View {
     }
     #endif
 }
-
-#if os(watchOS)
-extension View {
-    @ViewBuilder
-    func touchZoomable() -> some View {
-        ZoomableRepresent(sourceView: self)
-    }
-    
-    @ViewBuilder
-    func withTouchZoomGesture(onPositionChange: @escaping (CGPoint) -> Void, onScaleChange: @escaping (CGFloat) -> Void) -> some View {
-        ZoomableRepresent(sourceView: self, onPositionChange: onPositionChange, onScaleChange: onScaleChange)
-    }
-}
-
-private struct ZoomableRepresent<T>: _UIViewControllerRepresentable where T: View {
-    let sourceView: T
-    var onPositionChange: ((CGPoint) -> Void)?
-    var onScaleChange: ((CGFloat) -> Void)?
-    
-    func makeUIViewController(context: Context) -> some NSObject {
-        let hostingSource = Dynamic(_makeUIHostingController(AnyView(sourceView)))
-        hostingSource.view.userInteractionEnabled = true
-        
-        let panGesture = Dynamic.UIPanGestureRecognizer.initWithTarget(context.coordinator, action: #selector(Coordinator.handlePanGesture(_:)))
-        panGesture.delegate = context.coordinator
-        panGesture.cancelsTouchesInView = false
-        hostingSource.view.addGestureRecognizer(panGesture)
-        
-        let pinchGesture = Dynamic.UIPinchGestureRecognizer.initWithTarget(context.coordinator, action: #selector(Coordinator.handlePinchGesture(_:)))
-        pinchGesture.delegate = context.coordinator
-        pinchGesture.cancelsTouchesInView = false
-        hostingSource.view.addGestureRecognizer(pinchGesture)
-        
-        return hostingSource.asObject!
-    }
-    func updateUIViewController(_ uiViewController: UIViewControllerType, context: Context) {}
-    
-    func makeCoordinator() -> Coordinator {
-        Coordinator(Dynamic(_makeUIHostingController(AnyView(sourceView))).view.asObject!, onPositionChange: onPositionChange, onScaleChange: onScaleChange)
-    }
-    
-    @objcMembers
-    final class Coordinator: NSObject {
-        let hostingSource: NSObject
-        var onPositionChange: ((CGPoint) -> Void)?
-        var onScaleChange: ((CGFloat) -> Void)?
-        
-        init(_ hostingSource: NSObject, onPositionChange: ((CGPoint) -> Void)? = nil, onScaleChange: ((CGFloat) -> Void)? = nil) {
-            self.hostingSource = hostingSource
-            self.onPositionChange = onPositionChange
-            self.onScaleChange = onScaleChange
-        }
-        
-        func handlePanGesture(_ panGesture: NSObject) {
-            let panGesture = Dynamic(panGesture)
-            let translation = panGesture.translationInView(panGesture.view.superview.asObject!).asCGPoint!
-            if let onPositionChange {
-                onPositionChange(translation)
-                panGesture.setTranslation(CGPoint.zero, inView: hostingSource)
-            } else {
-                if panGesture.state == 1 || panGesture.state == 2 {
-                    let centerPoint = panGesture.view.center.asCGPoint!
-                    panGesture.view.center = CGPoint(x: centerPoint.x + translation.x, y: centerPoint.y + translation.y)
-                    panGesture.setTranslation(CGPoint.zero, inView: hostingSource)
-                }
-            }
-        }
-        func handlePinchGesture(_ pinchGesture: NSObject) {
-            let pinchGesture = Dynamic(pinchGesture)
-            if pinchGesture.state == 1 || pinchGesture.state == 2 {
-                #if !targetEnvironment(simulator)
-                let scale = CGFloat(pinchGesture.scale.asFloat!)
-                #else
-                let scale = CGFloat(pinchGesture.scale.asDouble!)
-                #endif
-                if let onScaleChange {
-                    onScaleChange(scale)
-                } else {
-                    pinchGesture.view.transform = CGAffineTransform(scaleX: scale, y: scale)
-                }
-            }
-        }
-        
-        func gestureRecognizer(
-            _ gestureRecognizer: Any,
-            shouldRecognizeSimultaneouslyWithGestureRecognizer otherGestureRecognizer: Any
-        ) -> Bool {
-            true
-        }
-    }
-}
-#endif
 
 // Extensions for periodicTimePublisher
 extension AVPlayer {

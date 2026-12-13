@@ -165,9 +165,11 @@ struct MainView: View {
         @State private var isLoadingNew = false
         @State private var isFailedToLoad = false
         @State private var showedAvidList = [UInt64]()
-        @State private var freshCount = 0
+        @State private var seenBvids = Set<String>()
+        @State private var freshCount = 1
         @State private var darockSuggestions = [[String: String]]()
         @State private var isShowingAudioController = false
+        @State private var audioCheckTimer: Timer?
         var body: some View {
             ZStack {
                 LargeFixedForm {
@@ -242,20 +244,20 @@ struct MainView: View {
                         }
                         if videos.count != 0 {
                             Section {
-                                ForEach(0..<videos.count, id: \.self) { i in
+                                ForEach(Array(videos.enumerated()), id: \.element["BV"]) { i, video in
                                     if !isLargeSuggestionStyle {
-                                        VideoCard(videos[i])
+                                        VideoCard(video)
                                             .accessibilityIdentifier("SuggestedVideo\(i)")
                                             .onAppear {
-                                                if i == videos.count - 1 {
+                                                if i >= videos.count - 2 && !isLoadingNew {
                                                     LoadNewVideos()
                                                 }
                                             }
                                     } else {
-                                        LargeVideoCard(videos[i])
+                                        LargeVideoCard(video)
                                             .accessibilityIdentifier("SuggestedVideo\(i)")
                                             .onAppear {
-                                                if i == videos.count - 1 {
+                                                if i >= videos.count - 2 && !isLoadingNew {
                                                     LoadNewVideos()
                                                 }
                                             }
@@ -302,41 +304,47 @@ struct MainView: View {
             }
             .navigationTitle("Home")
             .refreshable {
-                videos.removeAll()
                 LoadNewVideos(clearWhenFinish: true)
             }
             .onAppear {
-                LoadDarockSuggestions()
+                #if os(watchOS)
+                if isShowingAudioController != pIsAudioControllerAvailable {
+                    isShowingAudioController = pIsAudioControllerAvailable
+                }
+                if audioCheckTimer == nil {
+                    audioCheckTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { _ in
+                        if isShowingAudioController != pIsAudioControllerAvailable {
+                            isShowingAudioController = pIsAudioControllerAvailable
+                        }
+                    }
+                }
+                #endif
                 if !isFirstLoaded {
-                    LoadNewVideos()
-                    #if os(watchOS)
-                    Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
-                        isShowingAudioController = pIsAudioControllerAvailable
-                    }
-                    #endif
                     isFirstLoaded = true
-                }
-                requestAPI("/bili/notice") { respStr, isSuccess in
-                    if isSuccess {
-                        notice = respStr.apiFixed()
+                    LoadDarockSuggestions()
+                    LoadNewVideos()
+                    requestAPI("/bili/notice") { respStr, isSuccess in
+                        if isSuccess {
+                            notice = respStr.apiFixed()
+                        }
                     }
-                }
-                requestAPI("/bili/newver") { respStr, isSuccess in
-                    if isSuccess {
-                        let spdVer = respStr.apiFixed().split(separator: ".")
-                        if 3...4 ~= spdVer.count {
-                            newMajorVer = respStr.apiFixed()
-                            if let x = Int(spdVer[0]), let y = Int(spdVer[1]), let z = Int(spdVer[2]) {
-                                if let _url = Bundle.main.url(forResource: "SemanticVersion", withExtension: "drkdatas"),
-                                   let currVerSpd = (try? String(contentsOf: _url))?.split(separator: "\n")[from: 0]?.split(separator: "."),
-                                   3...4 ~= currVerSpd.count {
-                                    if let cx = Int(currVerSpd[0]), let cy = Int(currVerSpd[1]), let cz = Int(currVerSpd[2]) {
-                                        if x > cx {
-                                            isNewVerAvailable = true
-                                        } else if x == cx && y > cy {
-                                            isNewVerAvailable = true
-                                        } else if x == cx && y == cy && z > cz {
-                                            isNewVerAvailable = true
+                    requestAPI("/bili/newver") { respStr, isSuccess in
+                        if isSuccess {
+                            let spdVer = respStr.apiFixed().split(separator: ".")
+                            if 3...4 ~= spdVer.count {
+                                newMajorVer = respStr.apiFixed()
+                                if let x = Int(spdVer[0]), let y = Int(spdVer[1]), let z = Int(spdVer[2]) {
+                                    if let _url = Bundle.main.url(forResource: "SemanticVersion", withExtension: "drkdatas"),
+                                       let currVerSpd = (try? String(contentsOf: _url))?.split(separator: "\n")[from: 0]?.split(separator: "."),
+                                       3...4 ~= currVerSpd.count {
+                                        if let cx = Int(currVerSpd[0]), let cy = Int(currVerSpd[1]), let cz = Int(currVerSpd[2]) {
+                                            if x > cx {
+                                                isNewVerAvailable = true
+                                            } else if x == cx && y > cy {
+                                                isNewVerAvailable = true
+                                            } else if x == cx && y == cy && z > cz {
+                                                isNewVerAvailable = true
+                                            }
                                         }
                                     }
                                 }
@@ -345,52 +353,112 @@ struct MainView: View {
                     }
                 }
             }
+            .onDisappear {
+                audioCheckTimer?.invalidate()
+                audioCheckTimer = nil
+            }
             .sheet(isPresented: $isNetworkFixPresented, content: { NetworkFixView() })
         }
         
         func LoadNewVideos(clearWhenFinish: Bool = false) {
+            if isLoadingNew && !clearWhenFinish { return }
             isLoadingNew = true
             isFailedToLoad = false
+            let currentFreshIdx = freshCount
+            freshCount += 1
+
+            var cookieParts = [String]()
+            if !sessdata.isEmpty { cookieParts.append("SESSDATA=\(sessdata)") }
+            if !globalBuvid3.isEmpty { cookieParts.append("buvid3=\(globalBuvid3)") }
+            if !globalBuvid4.isEmpty { cookieParts.append("buvid4=\(globalBuvid4)") }
             let headers: HTTPHeaders = [
-                "cookie": "SESSDATA=\(sessdata)",
+                "cookie": cookieParts.joined(separator: "; "),
+                "Referer": "https://www.bilibili.com/",
                 "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
             ]
-            var lastShowlist = "&last_showlist="
-            for avid in showedAvidList {
-                lastShowlist += "av_\(avid)"
+            var params: [String: String] = [
+                "y_num": "5",
+                "fresh_type": clearWhenFinish ? "3" : "4",
+                "feed_version": "V_FAVOR_WATCH_LATER",
+                "fresh_idx_1h": String(currentFreshIdx),
+                "fetch_row": String(max(1, currentFreshIdx * 3)),
+                "fresh_idx": String(currentFreshIdx),
+                "brush": "4",
+                "homepage_ver": "1",
+                "ps": "15",
+                "last_y_num": "5",
+                "screen": "2353-686",
+                "seo_info": ""
+            ]
+            if !showedAvidList.isEmpty {
+                params["last_showlist"] = showedAvidList.suffix(30).map { "av_\($0)" }.joined(separator: ",")
             }
-            if lastShowlist == "&last_showlist=" {
-                lastShowlist = ""
-            }
-            biliWbiSign(paramEncoded: "y_num=5&fresh_type=3&feed_version=V_FAVOR_WATCH_LATER&fresh_idx_1h=\(freshCount)&fetch_row=1&fresh_idx=\(freshCount)&brush=4&homepage_ver=1&ps=20&last_y_num=5&screen=2353-686&seo_info=\(lastShowlist)".base64Encoded()) { signed in
-                if let signed {
-                    requestJSON("https://api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd?\(signed)", headers: headers) { respJson, isSuccess in
-                        if isSuccess {
-                            if !CheckBApiError(from: respJson) { return }
-                            let datas = respJson["data"]["item"]
-                            if clearWhenFinish {
-                                videos = [[String: String]]()
-                            }
-                            for videoInfo in datas {
-                                // Bilibili inserts ADVERTISEMENTS here dirtctly. Ads don't have bvid, filter them
-                                if videoInfo.1["bvid"].string ?? "E" != "" {
-                                    videos.append(["Pic": videoInfo.1["pic"].string ?? "E", "Title": videoInfo.1["title"].string ?? "[加载失败]", "BV": videoInfo.1["bvid"].string ?? "E", "UP": videoInfo.1["owner"]["name"].string ?? "[加载失败]", "View": String(videoInfo.1["stat"]["view"].int ?? -1), "Danmaku": String(videoInfo.1["stat"]["danmaku"].int ?? -1)])
-                                    showedAvidList.append(bv2av(bvid: videoInfo.1["bvid"].string ?? "BV1PP41137Px"))
-                                }
-                            }
-                            isLoadingNew = false
-                            freshCount++
-                        } else {
-                            isFailedToLoad = true
-                            if isShowNetworkFixing {
-                                isNetworkFixPresented = true
-                            }
-                        }
-                    }
-                } else {
+            biliWbiSign(parameters: params) { signed in
+                guard let signed else {
+                    isLoadingNew = false
                     isFailedToLoad = true
                     if isShowNetworkFixing {
                         isNetworkFixPresented = true
+                    }
+                    return
+                }
+                requestJSON("https://api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd?\(signed)", headers: headers) { respJson, isSuccess in
+                    defer { isLoadingNew = false }
+                    if isSuccess {
+                        if !CheckBApiError(from: respJson) {
+                            isFailedToLoad = videos.isEmpty
+                            return
+                        }
+                        let datas = respJson["data"]["item"]
+                        if clearWhenFinish {
+                            videos.removeAll()
+                            if seenBvids.count > 200 {
+                                seenBvids.removeAll()
+                            }
+                        }
+                        var batch = [[String: String]]()
+                        var fallbackBatch = [[String: String]]()
+                        var batchSeen = Set<String>()
+                        for videoInfo in datas {
+                            // Bilibili inserts ADVERTISEMENTS here directly. Ads don't have bvid, filter them.
+                            guard let bvid = videoInfo.1["bvid"].string, !bvid.isEmpty else { continue }
+                            guard !batchSeen.contains(bvid) else { continue }
+                            batchSeen.insert(bvid)
+                            let item: [String: String] = [
+                                "Pic": videoInfo.1["pic"].string ?? "E",
+                                "Title": videoInfo.1["title"].string ?? "[加载失败]",
+                                "BV": bvid,
+                                "UP": videoInfo.1["owner"]["name"].string ?? "[加载失败]",
+                                "View": String(videoInfo.1["stat"]["view"].int ?? -1),
+                                "Danmaku": String(videoInfo.1["stat"]["danmaku"].int ?? -1)
+                            ]
+                            fallbackBatch.append(item)
+                            if !seenBvids.contains(bvid) {
+                                batch.append(item)
+                            }
+                        }
+                        let toAppend: [[String: String]]
+                        if batch.isEmpty && clearWhenFinish && !fallbackBatch.isEmpty {
+                            seenBvids.removeAll()
+                            toAppend = fallbackBatch
+                        } else {
+                            toAppend = batch
+                        }
+                        for item in toAppend {
+                            if let bvid = item["BV"] {
+                                seenBvids.insert(bvid)
+                                showedAvidList.append(bv2av(bvid: bvid))
+                            }
+                            videos.append(item)
+                        }
+                        if showedAvidList.count > 60 {
+                            showedAvidList.removeFirst(showedAvidList.count - 60)
+                        }
+                    } else {
+                        isFailedToLoad = videos.isEmpty
+                        if isShowNetworkFixing {
+                            isNetworkFixPresented = true
+                        }
                     }
                 }
             }

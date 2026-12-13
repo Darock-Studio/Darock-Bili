@@ -1080,10 +1080,9 @@ struct UserDetailView: View {
                 "accept": "*/*",
                 "accept-encoding": "gzip, deflate, br",
                 "accept-language": "zh-CN,zh;q=0.9",
-                "cookie": "SESSDATA=\(sessdata); buvid_fp=e651c1a382430ea93631e09474e0b395; buvid3=\(UuidInfoc.gen()); buvid4=buvid4-failed-1; bili_ticket=\(cachedBiliTicket)",
+                "cookie": "SESSDATA=\(sessdata); buvid_fp=e651c1a382430ea93631e09474e0b395; buvid3=\(globalBuvid3.isEmpty ? UuidInfoc.gen() : globalBuvid3); buvid4=\(globalBuvid4.isEmpty ? "buvid4-failed-1" : globalBuvid4); bili_ticket=\(cachedBiliTicket)",
                 "origin": "https://space.bilibili.com",
                 "referer": "https://space.bilibili.com/\(uid)/video",
-//                "User-Agent": "Mozilla/5.0" // Bypass? rdar://gh/SocialSisterYi/bilibili-API-collect/issues/868#1859065874
                 "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
             ]
             biliWbiSign(paramEncoded: "mid=\(uid)&ps=50&pn=\(videoNowPage)&dm_img_list=[]&dm_img_str=V2ViR0wgMS4wIChPcGVuR0wgRVMgMi4wIENocm9taXVtKQ&dm_cover_img_str=VjNEIDQuMkJyb2FkY2".base64Encoded()) { signed in
@@ -1093,6 +1092,7 @@ struct UserDetailView: View {
                             DispatchQueue(label: "com.darock.DarockBili.Video-Load", qos: .userInitiated).async {
                                 if !CheckBApiError(from: respJson) { return }
                                 let vlist = respJson["data"]["list"]["vlist"]
+                                var parsedVideos = [[String: String]]()
                                 for video in vlist {
                                     var data = ["Title": video.1["title"].string ?? "[加载失败]", "Length": video.1["length"].string ?? "E", "PlayCount": String(video.1["play"].int ?? -1), "PicUrl": video.1["pic"].string ?? "E", "BV": video.1["bvid"].string ?? "E", "Timestamp": String(video.1["created"].int ?? 0), "DanmakuCount": String(video.1["video_review"].int ?? -1)]
                                     if video.1["meta"].dictionary != nil && video.1["meta"]["sign_state"].int != 0 {
@@ -1104,15 +1104,18 @@ struct UserDetailView: View {
                                         data.updateValue(String(season["ep_count"].int ?? -1), forKey: "EPCount")
                                         data.updateValue("true", forKey: "IsSeasonArchive")
                                     }
-                                    videos.append(data)
+                                    parsedVideos.append(data)
                                 }
-                                videoTotalPage = Int((respJson["data"]["page"]["count"].int ?? 0) / 50) + 1
-                                videoCount = respJson["data"]["page"]["count"].int ?? 0
-                                if !isVideosLoaded {
-                                    if videos.count == 0 {
-                                        isNoVideo = true
+                                let totalCount = respJson["data"]["page"]["count"].int ?? 0
+                                let totalPages = max(1, (totalCount + 49) / 50)
+                                DispatchQueue.main.async {
+                                    videos = parsedVideos
+                                    videoTotalPage = totalPages
+                                    videoCount = totalCount
+                                    if !isVideosLoaded {
+                                        isNoVideo = parsedVideos.isEmpty
+                                        isVideosLoaded = true
                                     }
-                                    isVideosLoaded = true
                                 }
                             }
                         }
@@ -1123,9 +1126,10 @@ struct UserDetailView: View {
         func refreshArticles() {
             articles = [[String: String]]()
             let headers: HTTPHeaders = [
-                "accept-language": "en,zh-CN;q=0.9,zh;q=0.8",
-                "cookie": "SESSDATA=\(sessdata);buvid3=\(globalBuvid3); buvid4=\(globalBuvid4);",
-                "User-Agent": "Mozilla/5.0" // Bypass? rdar://gh/SocialSisterYi/bilibili-API-collect/issues/868#1859065874
+                "accept-language": "zh-CN,zh;q=0.9,en;q=0.8",
+                "cookie": "SESSDATA=\(sessdata); buvid3=\(globalBuvid3); buvid4=\(globalBuvid4); bili_ticket=\(cachedBiliTicket)",
+                "referer": "https://space.bilibili.com/\(uid)/article",
+                "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
             ]
             biliWbiSign(paramEncoded: "mid=\(uid)&ps=30&pn=\(articleNowPage)&sort=publish_time&platform=web".base64Encoded()) { signed in
                 if let signed {
@@ -1134,16 +1138,20 @@ struct UserDetailView: View {
                             DispatchQueue(label: "com.darock.DarockBili.Article-Load", qos: .userInitiated).async {
                                 if !CheckBApiError(from: respJson) { return }
                                 let articlesJson = respJson["data"]["articles"]
+                                var parsedArticles = [[String: String]]()
                                 for article in articlesJson {
-                                    articles.append(["Title": article.1["title"].string ?? "[加载失败]", "Summary": article.1["summary"].string ?? "[加载失败]", "Type": article.1["categories"][0]["name"].string ?? "[加载失败]", "View": String(article.1["stats"]["view"].int ?? -1), "Like": String(article.1["stats"]["like"].int ?? -1), "Pic": article.1["image_urls"][0].string ?? "E", "CV": String(article.1["id"].int ?? 0)])
+                                    parsedArticles.append(["Title": article.1["title"].string ?? "[加载失败]", "Summary": article.1["summary"].string ?? "[加载失败]", "Type": article.1["categories"][0]["name"].string ?? "[加载失败]", "View": String(article.1["stats"]["view"].int ?? -1), "Like": String(article.1["stats"]["like"].int ?? -1), "Pic": article.1["image_urls"][0].string ?? "", "CV": String(article.1["id"].int ?? 0)])
                                 }
-                                articleTotalPage = Int((respJson["data"]["count"].int ?? 0) / 30) + 1
-                                articalCount = respJson["data"]["count"].int ?? 0
-                                if !isArticlesLoaded {
-                                    if articles.count == 0 {
-                                        isNoArticle = true
+                                let totalCount = respJson["data"]["count"].int ?? 0
+                                let totalPages = max(1, (totalCount + 29) / 30)
+                                DispatchQueue.main.async {
+                                    articles = parsedArticles
+                                    articleTotalPage = totalPages
+                                    articalCount = totalCount
+                                    if !isArticlesLoaded {
+                                        isNoArticle = parsedArticles.isEmpty
+                                        isArticlesLoaded = true
                                     }
-                                    isArticlesLoaded = true
                                 }
                             }
                         }

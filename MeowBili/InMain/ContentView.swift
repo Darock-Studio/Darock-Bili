@@ -44,6 +44,7 @@ struct ContentView: View {
     @State private var userFaceUrl = ""
     @State private var isAudioControllerPresented = false
     @State private var isNewFeaturePresented = false
+    @State private var audioPollTimer: Timer?
     @FocusState private var isSearchKeyboardFocused: Bool
     var body: some View {
         Group {
@@ -74,13 +75,19 @@ struct ContentView: View {
             if !isReadTerms {
                 isTermsPresented = true
             }
-            Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
-                if pShouldPresentAudioController {
-                    pShouldPresentAudioController = false
-                    isAudioControllerPresented = true
+            if audioPollTimer == nil {
+                audioPollTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { _ in
+                    if pShouldPresentAudioController {
+                        pShouldPresentAudioController = false
+                        isAudioControllerPresented = true
+                    }
                 }
             }
             #endif
+        }
+        .onDisappear {
+            audioPollTimer?.invalidate()
+            audioPollTimer = nil
         }
         .onAppear {
             updateBiliTicket(csrf: biliJct)

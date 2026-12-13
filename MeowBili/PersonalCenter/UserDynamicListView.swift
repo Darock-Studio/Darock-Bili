@@ -29,71 +29,50 @@ struct UserDynamicListView: View {
     @AppStorage("SESSDATA") private var sessdata = ""
     @AppStorage("bili_jct") private var biliJct = ""
     @State private var dynamics = [[String: Any?]]()
+    @State private var seenDynamicIDs = Set<String>()
     @State private var isLoaded = false
     @State private var lastDynamicID = ""
     @State private var isLoadingNew = false
-    #if os(watchOS)
-    @State private var isDynamicImagePresented = [[Bool]]()
-    #endif
+    @State private var previewImage: DynamicPreviewImage?
     var body: some View {
         WatchFixedScroll {
             Section {
                 ForEach(0..<dynamics.count, id: \.self) { i in
-                    VStack {
-                        if dynamics[i]["WithText"]! as! String != "" {
-                            NavigationLink(destination: { DynamicDetailView(dynamicDetails: dynamics[i]) }, label: {
+                    let item = dynamics[i]
+                    let dynType = (item["Type"] as? BiliDynamicType) ?? .text
+                    let withText = (item["WithText"] as? String) ?? ""
+                    VStack(alignment: .leading, spacing: 6) {
+                        if withText != "" {
+                            NavigationLink(destination: { DynamicDetailView(dynamicDetails: item) }, label: {
                                 HStack {
                                     LinkDetectText(inputURL: Binding<String>(get: {
-                                        dynamics[i]["WithText"]! as! String
+                                        withText
                                     }, set: { _ in }))
-                                    .font(.system(size: 16))
+                                    .font(.system(size: 15))
                                     Spacer()
                                 }
                             })
                             .buttonStyle(.plain)
                         }
-                        if dynamics[i]["Type"]! as! BiliDynamicType == .draw {
-                            if let draws = dynamics[i]["Draws"] as? [[String: String]] {
-                                #if !os(watchOS)
-                                LazyVGrid(columns: [GridItem(.fixed((UIScreen.main.bounds.width - 50) / 3)), GridItem(.fixed((UIScreen.main.bounds.width - 50) / 3)), GridItem(.fixed((UIScreen.main.bounds.width - 50) / 3))]) {
-                                    ForEach(0..<draws.count, id: \.self) { j in
-                                        VStack {
-                                            NavigationLink(destination: { ImageViewerView(url: draws[j]["Src"]!) }) {
-                                                WebImage(url: URL(string: draws[j]["Src"]!), options: [.progressiveLoad])
-                                                    .resizable()
-                                                    .scaledToFit()
-                                                    .cornerRadius(5)
-                                            }
-                                        }
-                                    }
-                                }
-                                #else
-                                LazyVGrid(columns: [GridItem(.fixed(50)), GridItem(.fixed(50)), GridItem(.fixed(50))]) {
-                                    ForEach(0..<draws.count, id: \.self) { j in
-                                        if isDynamicImagePresented[i].count > j {
-                                            WebImage(url: URL(string: draws[j]["Src"]! + "@60w_40h"), options: [.progressiveLoad])
-                                                .cornerRadius(5)
-                                                .onTapGesture {
-                                                    isDynamicImagePresented[i][j] = true
-                                                }
-                                                .navigationDestination(isPresented: $isDynamicImagePresented[i][j]) {
-                                                    ImageViewerView(url: draws[j]["Src"]!)
-                                                }
-                                        }
-                                    }
-                                }
-                                #endif
+                        if let draws = item["Draws"] as? [[String: String]], !draws.isEmpty, dynType != .article {
+                            DynamicImagesGrid(draws: draws) { src in
+                                previewImage = DynamicPreviewImage(url: src)
                             }
-                        } else if dynamics[i]["Type"]! as! BiliDynamicType == .video {
-                            if let archive = dynamics[i]["Archive"] as? [String: String] {
+                        }
+                        if dynType == .article {
+                            if let article = item["Article"] as? [String: String] {
+                                DynamicArticleCard(article)
+                            }
+                        } else if dynType == .video {
+                            if let archive = item["Archive"] as? [String: String] {
                                 VideoCard(archive)
                             }
-                        } else if dynamics[i]["Type"]! as! BiliDynamicType == .live {
-                            if let liveInfo = dynamics[i]["Live"] as? [String: String] {
+                        } else if dynType == .live {
+                            if let liveInfo = item["Live"] as? [String: String] {
                                 NavigationLink(destination: { LiveDetailView(liveDetails: liveInfo) }, label: {
                                     VStack {
                                         HStack {
-                                            WebImage(url: URL(string: liveInfo["Cover"]! + "@50w")!, options: [.progressiveLoad, .scaleDownLargeImages])
+                                            WebImage(url: URL(string: (liveInfo["Cover"] ?? "") + "@50w"), options: [.progressiveLoad, .scaleDownLargeImages])
                                                 .placeholder {
                                                     RoundedRectangle(cornerRadius: 7)
                                                         .frame(width: 50)
@@ -101,109 +80,75 @@ struct UserDynamicListView: View {
                                                         .redacted(reason: .placeholder)
                                                 }
                                                 .cornerRadius(7)
-                                            Text(liveInfo["Title"]!)
+                                            Text(liveInfo["Title"] ?? "")
                                                 .font(.system(size: 14, weight: .bold))
                                                 .lineLimit(2)
                                             Spacer()
                                         }
                                         HStack {
-                                            Text("\(liveInfo["Type"]!) · \(liveInfo["ViewStr"]!)")
+                                            Text("\(liveInfo["Type"] ?? "") · \(liveInfo["ViewStr"] ?? "")")
                                             Spacer()
                                         }
                                         .lineLimit(1)
                                         .font(.system(size: 11))
                                         .foregroundColor(.gray)
                                     }
+                                    #if os(watchOS)
+                                    .padding(8)
+                                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                                    #endif
                                 })
+                                #if os(watchOS)
+                                .buttonStyle(.plain)
+                                #else
                                 .buttonBorderShape(.roundedRectangle(radius: 14))
+                                #endif
                             }
-                        } else if dynamics[i]["Type"]! as! BiliDynamicType == .forward {
-                            if let origData = dynamics[i]["Forward"] as? [String: Any?]? {
-                                if let orig = origData {
+                        } else if dynType == .forward {
+                            if let orig = item["Forward"] as? [String: Any?] {
+                                let origType = (orig["Type"] as? BiliDynamicType) ?? .text
+                                let origText = (orig["WithText"] as? String) ?? ""
+                                VStack(alignment: .leading, spacing: 6) {
                                     NavigationLink(destination: { DynamicDetailView(dynamicDetails: orig) }, label: {
-                                        VStack {
-                                            if orig["WithText"]! as! String != "" {
-                                                HStack {
-                                                    LinkDetectText(inputURL: Binding<String>(get: {
-                                                        orig["WithText"]! as! String
-                                                    }, set: { _ in }))
-                                                    .font(.system(size: 16))
+                                        if origText != "" {
+                                            HStack {
+                                                Text(origText)
+                                                    .font(.system(size: 14))
                                                     .lineLimit(5)
-                                                    Spacer()
-                                                }
-                                            }
-                                            if orig["Type"]! as! BiliDynamicType == .draw {
-                                                if let draws = orig["Draws"] as? [[String: String]] {
-                                                    #if !os(watchOS)
-                                                    LazyVGrid(columns: [GridItem(.fixed((UIScreen.main.bounds.width - 50) / 3)), GridItem(.fixed((UIScreen.main.bounds.width - 50) / 3)), GridItem(.fixed((UIScreen.main.bounds.width - 50) / 3))]) {
-                                                        ForEach(0..<draws.count, id: \.self) { j in
-                                                            VStack {
-                                                                NavigationLink(destination: { ImageViewerView(url: draws[j]["Src"]!) }) {
-                                                                    WebImage(url: URL(string: draws[j]["Src"]!), options: [.progressiveLoad])
-                                                                        .resizable()
-                                                                        .scaledToFit()
-                                                                        .cornerRadius(5)
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                    #else
-                                                    LazyVGrid(columns: [GridItem(.fixed(50)), GridItem(.fixed(50)), GridItem(.fixed(50))]) {
-                                                        ForEach(0..<draws.count, id: \.self) { j in
-                                                            if isDynamicImagePresented[i].count > j {
-                                                                WebImage(url: URL(string: draws[j]["Src"]! + "@60w_40h"), options: [.progressiveLoad])
-                                                                    .cornerRadius(5)
-                                                                    .onTapGesture {
-                                                                        isDynamicImagePresented[i][j] = true
-                                                                    }
-                                                                    .navigationDestination(isPresented: $isDynamicImagePresented[i][j]) {
-                                                                        ImageViewerView(url: draws[j]["Src"]!)
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                                    #endif
-                                                }
-                                            } else if orig["Type"]! as! BiliDynamicType == .video {
-                                                if let archive = orig["Archive"] as? [String: String] {
-                                                    VideoCard(archive)
-                                                        .disabled(true)
-                                                }
-                                            } else if orig["Type"]! as! BiliDynamicType == .live {
-                                                if let liveInfo = orig["Live"] as? [String: String] {
-                                                    NavigationLink(destination: { LiveDetailView(liveDetails: liveInfo) }, label: {
-                                                        VStack {
-                                                            HStack {
-                                                                WebImage(url: URL(string: liveInfo["Cover"]! + "@50w")!, options: [.progressiveLoad, .scaleDownLargeImages])
-                                                                    .placeholder {
-                                                                        RoundedRectangle(cornerRadius: 7)
-                                                                            .frame(width: 50)
-                                                                            .foregroundColor(Color(hex: 0x3D3D3D))
-                                                                            .redacted(reason: .placeholder)
-                                                                    }
-                                                                    .cornerRadius(7)
-                                                                Text(liveInfo["Title"]!)
-                                                                    .font(.system(size: 14, weight: .bold))
-                                                                    .lineLimit(2)
-                                                                Spacer()
-                                                            }
-                                                            HStack {
-                                                                Text("\(liveInfo["Type"]!) · \(liveInfo["ViewStr"]!)")
-                                                                Spacer()
-                                                            }
-                                                            .lineLimit(1)
-                                                            .font(.system(size: 11))
-                                                            .foregroundColor(.gray)
-                                                        }
-                                                    })
-                                                    .buttonBorderShape(.roundedRectangle(radius: 14))
-                                                    .disabled(true)
-                                                }
+                                                    .multilineTextAlignment(.leading)
+                                                Spacer()
                                             }
                                         }
                                     })
-                                    .buttonBorderShape(.roundedRectangle(radius: 14))
+                                    .buttonStyle(.plain)
+                                    if let draws = orig["Draws"] as? [[String: String]], !draws.isEmpty, origType != .article {
+                                        DynamicImagesGrid(draws: draws) { src in
+                                            previewImage = DynamicPreviewImage(url: src)
+                                        }
+                                    }
+                                    if origType == .article, let article = orig["Article"] as? [String: String] {
+                                        DynamicArticleCard(article)
+                                    } else if origType == .video, let archive = orig["Archive"] as? [String: String] {
+                                        VideoCard(archive)
+                                    } else if origType == .live, let liveInfo = orig["Live"] as? [String: String] {
+                                        NavigationLink(destination: { LiveDetailView(liveDetails: liveInfo) }, label: {
+                                            HStack {
+                                                WebImage(url: URL(string: (liveInfo["Cover"] ?? "") + "@50w"), options: [.progressiveLoad, .scaleDownLargeImages])
+                                                    .resizable()
+                                                    .scaledToFit()
+                                                    .frame(width: 44)
+                                                    .cornerRadius(6)
+                                                Text(liveInfo["Title"] ?? "")
+                                                    .font(.system(size: 13, weight: .bold))
+                                                    .lineLimit(2)
+                                                Spacer()
+                                            }
+                                        })
+                                        .buttonStyle(.plain)
+                                    }
                                 }
+                                .padding(8)
+                                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
                             }
                         }
                         Divider()
@@ -226,8 +171,12 @@ struct UserDynamicListView: View {
         }
         .navigationTitle("Moments")
         .navigationBarTitleDisplayMode(.large)
+        .sheet(item: $previewImage) { img in
+            ImageViewerView(url: img.url)
+        }
         .refreshable {
             lastDynamicID = ""
+            seenDynamicIDs.removeAll()
             dynamics.removeAll()
             ContinueLoadDynamic()
         }
@@ -240,127 +189,34 @@ struct UserDynamicListView: View {
     }
     
     func ContinueLoadDynamic() {
+        guard !isLoadingNew else { return }
+        isLoadingNew = true
+        var cookieParts = ["SESSDATA=\(sessdata)"]
+        if !globalBuvid3.isEmpty { cookieParts.append("buvid3=\(globalBuvid3)") }
+        if !globalBuvid4.isEmpty { cookieParts.append("buvid4=\(globalBuvid4)") }
         let headers: HTTPHeaders = [
-            "cookie": "SESSDATA=\(sessdata);",
+            "cookie": cookieParts.joined(separator: "; "),
+            "Referer": "https://space.bilibili.com/\(uid)/dynamic",
             "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         ]
-        requestJSON("https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/space?host_mid=\(uid)\({ () -> String in if lastDynamicID != "" { return "&offset=\(lastDynamicID)"; } else { return ""; }; }())", headers: headers) { respJson, isSuccess in
+        let offsetParam = lastDynamicID.isEmpty ? "" : "&offset=\(lastDynamicID)"
+        requestJSON("https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/space?host_mid=\(uid)\(offsetParam)&features=itemOpusStyle", headers: headers) { respJson, isSuccess in
+            defer { isLoadingNew = false }
             if isSuccess {
-                debugPrint(respJson)
                 if !CheckBApiError(from: respJson) { return }
-                let items = respJson["data"]["items"]
-                var itemForCount = 0
+                let items = respJson["data"]["items"].arrayValue
                 for item in items {
-                    #if os(watchOS)
-                    isDynamicImagePresented.append([])
-                    #endif
-                    dynamics.append([
-                        "WithText": item.1["modules"]["module_dynamic"]["desc"]["text"].string ?? "",
-                        "Type": BiliDynamicType(rawValue: item.1["type"].string ?? "DYNAMIC_TYPE_WORD") ?? .text,
-                        "Draws": { () -> [[String: String]]? in
-                            if BiliDynamicType(rawValue: item.1["type"].string ?? "DYNAMIC_TYPE_WORD") == .draw {
-                                var dTmp = [[String: String]]()
-                                for draw in item.1["modules"]["module_dynamic"]["major"]["draw"]["items"] {
-                                    #if os(watchOS)
-                                    isDynamicImagePresented[itemForCount].append(false)
-                                    #endif
-                                    dTmp.append(["Src": draw.1["src"].string ?? ""])
-                                }
-                                return dTmp
-                            } else {
-                                return nil
-                            }
-                        }(),
-                        "Archive": { () -> [String: String]? in
-                            if BiliDynamicType(rawValue: item.1["type"].string ?? "DYNAMIC_TYPE_WORD") == .video {
-                                let archive = item.1["modules"]["module_dynamic"]["major"]["archive"]
-                                return ["Pic": archive["cover"].string ?? "", "Title": archive["title"].string ?? "", "BV": archive["bvid"].string ?? "", "UP": item.1["modules"]["module_author"]["name"].string ?? "", "View": archive["stat"]["play"].string ?? "-1", "Danmaku": archive["stat"]["danmaku"].string ?? "-1"]
-                            } else {
-                                return nil
-                            }
-                        }(),
-                        "Live": { () -> [String: String]? in
-                            if BiliDynamicType(rawValue: item.1["type"].string ?? "DYNAMIC_TYPE_WORD") == .live {
-                                do {
-                                    let liveContentJson = try JSON(data: (item.1["modules"]["module_dynamic"]["major"]["live_rcmd"]["content"].string ?? "").data(using: .utf8) ?? Data())
-                                    debugPrint(liveContentJson)
-                                    return ["Cover": liveContentJson["live_play_info"]["cover"].string ?? "", "Title": liveContentJson["live_play_info"]["title"].string ?? "", "ID": String(liveContentJson["live_play_info"]["room_id"].int ?? 0), "Type": liveContentJson["live_play_info"]["area_name"].string ?? "", "ViewStr": liveContentJson["live_play_info"]["watched_show"]["text_large"].string ?? "-1"]
-                                } catch {
-                                    return nil
-                                }
-                            } else {
-                                return nil
-                            }
-                        }(),
-                        "Forward": { () -> [String: Any?]? in
-                            if BiliDynamicType(rawValue: item.1["type"].string ?? "DYNAMIC_TYPE_WORD") == .forward {
-                                let origData = item.1["orig"]
-                                return [
-                                    "WithText": origData["modules"]["module_dynamic"]["desc"]["text"].string ?? "",
-                                    "Type": BiliDynamicType(rawValue: origData["type"].string ?? "DYNAMIC_TYPE_WORD") ?? .text,
-                                    "Draws": { () -> [[String: String]]? in
-                                        if BiliDynamicType(rawValue: origData["type"].string ?? "DYNAMIC_TYPE_WORD") == .draw {
-                                            var dTmp = [[String: String]]()
-                                            for draw in origData["modules"]["module_dynamic"]["major"]["draw"]["items"] {
-                                                #if os(watchOS)
-                                                isDynamicImagePresented[itemForCount].append(false)
-                                                #endif
-                                                dTmp.append(["Src": draw.1["src"].string ?? ""])
-                                            }
-                                            return dTmp
-                                        } else {
-                                            return nil
-                                        }
-                                    }(),
-                                    "Archive": { () -> [String: String]? in
-                                        if BiliDynamicType(rawValue: origData["type"].string ?? "DYNAMIC_TYPE_WORD") == .video {
-                                            let archive = origData["modules"]["module_dynamic"]["major"]["archive"]
-                                            return ["Pic": archive["cover"].string ?? "", "Title": archive["title"].string ?? "", "BV": archive["bvid"].string ?? "", "UP": origData["modules"]["module_author"]["name"].string ?? "", "View": archive["stat"]["play"].string ?? "-1", "Danmaku": archive["stat"]["danmaku"].string ?? "-1"]
-                                        } else {
-                                            return nil
-                                        }
-                                    }(),
-                                    "Live": { () -> [String: String]? in
-                                        if BiliDynamicType(rawValue: origData["type"].string ?? "DYNAMIC_TYPE_WORD") == .live {
-                                            do {
-                                                let liveContentJson = try JSON(data: (origData["modules"]["module_dynamic"]["major"]["live_rcmd"]["content"].string ?? "").data(using: .utf8) ?? Data())
-                                                debugPrint(liveContentJson)
-                                                return ["Cover": liveContentJson["live_play_info"]["cover"].string ?? "", "Title": liveContentJson["live_play_info"]["title"].string ?? "", "ID": String(liveContentJson["live_play_info"]["room_id"].int ?? 0), "Type": liveContentJson["live_play_info"]["area_name"].string ?? "", "ViewStr": liveContentJson["live_play_info"]["watched_show"]["text_large"].string ?? "-1"]
-                                            } catch {
-                                                return nil
-                                            }
-                                        } else {
-                                            return nil
-                                        }
-                                    }(),
-                                    "SenderPic": origData["modules"]["module_author"]["face"].string ?? "",
-                                    "SenderName": origData["modules"]["module_author"]["name"].string ?? "",
-                                    "SenderID": String(origData["modules"]["module_author"]["mid"].int ?? 0),
-                                    "SendTimeStr": origData["modules"]["module_author"]["pub_time"].string ?? "0000/00/00",
-                                    "SharedCount": String(origData["modules"]["module_stat"]["forward"]["count"].int ?? -1),
-                                    "LikedCount": String(origData["modules"]["module_stat"]["like"]["count"].int ?? -1),
-                                    "IsLiked": origData["modules"]["module_stat"]["like"]["status"].bool ?? false,
-                                    "CommentCount": String(origData["modules"]["module_stat"]["comment"]["count"].int ?? -1),
-                                    "DynamicID": origData["id_str"].string ?? ""
-                                ]
-                            } else {
-                                return nil
-                            }
-                        }(),
-                        "SenderPic": item.1["modules"]["module_author"]["face"].string ?? "",
-                        "SenderName": item.1["modules"]["module_author"]["name"].string ?? "",
-                        "SenderID": String(item.1["modules"]["module_author"]["mid"].int ?? 0),
-                        "SendTimeStr": item.1["modules"]["module_author"]["pub_time"].string ?? "0000/00/00",
-                        "SharedCount": String(item.1["modules"]["module_stat"]["forward"]["count"].int ?? -1),
-                        "LikedCount": String(item.1["modules"]["module_stat"]["like"]["count"].int ?? -1),
-                        "IsLiked": item.1["modules"]["module_stat"]["like"]["status"].bool ?? false,
-                        "CommentCount": String(item.1["modules"]["module_stat"]["comment"]["count"].int ?? -1),
-                        "DynamicID": item.1["id_str"].string ?? ""
-                    ])
-                    itemForCount += 1
+                    let dynID = item["id_str"].stringValue
+                    if !dynID.isEmpty && seenDynamicIDs.contains(dynID) { continue }
+                    if !dynID.isEmpty { seenDynamicIDs.insert(dynID) }
+                    dynamics.append(BiliDynamicParser.parseItem(item))
                 }
-                lastDynamicID = dynamics.last?["DynamicID"] as! String
-                isLoadingNew = false
+                let nextOffset = respJson["data"]["offset"].stringValue
+                if !nextOffset.isEmpty {
+                    lastDynamicID = nextOffset
+                } else if let lastId = dynamics.last?["DynamicID"] as? String, !lastId.isEmpty {
+                    lastDynamicID = lastId
+                }
             }
         }
     }

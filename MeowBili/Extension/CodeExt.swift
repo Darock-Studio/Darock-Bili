@@ -183,7 +183,44 @@ func biliWbiSign(paramEncoded: String, completion: @escaping (String?) -> Void) 
     biliWbiSign(parameters: parameters, completion: completion)
 }
 
+private final class BiliWbiKeyCache {
+    static let shared = BiliWbiKeyCache()
+    private let lock = NSLock()
+    private var imgKey: String?
+    private var subKey: String?
+    private var fetchedAt: Date?
+    private let ttl: TimeInterval = 1800
+
+    func get() -> (imgKey: String, subKey: String)? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let imgKey, let subKey, let fetchedAt,
+              Date().timeIntervalSince(fetchedAt) < ttl,
+              Calendar.current.isDateInToday(fetchedAt) else {
+            return nil
+        }
+        return (imgKey, subKey)
+    }
+
+    func set(imgKey: String, subKey: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        self.imgKey = imgKey
+        self.subKey = subKey
+        self.fetchedAt = Date()
+    }
+}
+
 func biliWbiSign(parameters: [String: String], completion: @escaping (String?) -> Void) {
+    if let cached = BiliWbiKeyCache.shared.get() {
+        completion(biliWbiSignedQuery(
+            parameters: parameters,
+            imgKey: cached.imgKey,
+            subKey: cached.subKey,
+            timestamp: Int(Date().timeIntervalSince1970.rounded())
+        ))
+        return
+    }
     let headers: HTTPHeaders = [
         "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         "Referer": "https://www.bilibili.com/"
@@ -195,10 +232,13 @@ func biliWbiSign(parameters: [String: String], completion: @escaping (String?) -
             completion(nil)
             return
         }
+        let imgKey = imgURL.deletingPathExtension().lastPathComponent
+        let subKey = subURL.deletingPathExtension().lastPathComponent
+        BiliWbiKeyCache.shared.set(imgKey: imgKey, subKey: subKey)
         completion(biliWbiSignedQuery(
             parameters: parameters,
-            imgKey: imgURL.deletingPathExtension().lastPathComponent,
-            subKey: subURL.deletingPathExtension().lastPathComponent,
+            imgKey: imgKey,
+            subKey: subKey,
             timestamp: Int(Date().timeIntervalSince1970.rounded())
         ))
     }

@@ -320,16 +320,17 @@ struct VideoDetailView: View {
                     .toolbar(.hidden)
             })
             .containerBackground(for: .navigation) {
-                if !isInLowBatteryMode {
+                if !isInLowBatteryMode, let pic = videoDetails["Pic"], !pic.isEmpty {
+                    let normalizedPic = pic.hasPrefix("http://") ? "https://" + pic.dropFirst(7) : pic
                     ZStack {
-                        WebImage(url: URL(string: videoDetails["Pic"]!))
+                        WebImage(url: URL(string: normalizedPic + "@120w"), options: [.scaleDownLargeImages])
                             .onSuccess { _, _, _ in
                                 backgroundPicOpacity = 1.0
                             }
                             .resizable()
-                            .blur(radius: 20)
+                            .blur(radius: 18)
                             .opacity(backgroundPicOpacity)
-                            .animation(.easeOut(duration: 1.2), value: backgroundPicOpacity)
+                            .animation(.easeOut(duration: 0.6), value: backgroundPicOpacity)
                         Color.black
                             .opacity(0.4)
                     }
@@ -338,12 +339,15 @@ struct VideoDetailView: View {
             .tag(1)
             CommentsView(oid: String(videoDetails["BV"]!.dropFirst().dropFirst()))
                 .containerBackground(for: .navigation) {
-                    ZStack {
-                        WebImage(url: URL(string: videoDetails["Pic"]!))
-                            .resizable()
-                            .blur(radius: 20)
-                        Color.black
-                            .opacity(0.4)
+                    if !isInLowBatteryMode, let pic = videoDetails["Pic"], !pic.isEmpty {
+                        let normalizedPic = pic.hasPrefix("http://") ? "https://" + pic.dropFirst(7) : pic
+                        ZStack {
+                            WebImage(url: URL(string: normalizedPic + "@120w"), options: [.scaleDownLargeImages])
+                                .resizable()
+                                .blur(radius: 18)
+                            Color.black
+                                .opacity(0.4)
+                        }
                     }
                 }
                 .tag(2)
@@ -932,12 +936,8 @@ struct VideoDetailView: View {
                             Spacer()
                         }
                     })
-                    .wrapIf({ if #available(watchOS 26.0, *) { true } else { false } }()) { content in
-                        if #available(watchOS 26.0, *) {
-                            content
-                                .buttonStyle(.glass)
-                        }
-                    }
+                    .buttonStyle(.bordered)
+                    .tint(.white.opacity(0.18))
                     .buttonBorderShape(.roundedRectangle(radius: 18))
                     .accessibilityIdentifier("AuthorDetailButton")
                 }
@@ -1004,12 +1004,8 @@ struct VideoDetailView: View {
                             }
                         })
                     }
-                    .wrapIf({ if #available(watchOS 26.0, *) { true } else { false } }()) { content in
-                        if #available(watchOS 26.0, *) {
-                            content
-                                .buttonStyle(.glass)
-                        }
-                    }
+                    .buttonStyle(.bordered)
+                    .tint(.white.opacity(0.18))
                     .buttonBorderShape(.roundedRectangle(radius: 18))
                     .sheet(isPresented: $isFavoriteChoosePresented, content: { VideoFavoriteAddView(videoDetails: $videoDetails, isFavoured: $isFavoured) })
                     Spacer()
@@ -1090,48 +1086,129 @@ struct VideoDetailView: View {
     }
     #endif
     
-    @inline(__always)
-    func decodeVideo(isAudio: Bool = false) {
-        let headers: HTTPHeaders = [
-            "cookie": "SESSDATA=\(sessdata); buvid3=\(globalBuvid3); buvid4=\(globalBuvid4)",
-            "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    private func makePlayHeaders(bvid: String) -> HTTPHeaders {
+        var cookieParts = [String]()
+        if !sessdata.isEmpty { cookieParts.append("SESSDATA=\(sessdata)") }
+        if !globalBuvid3.isEmpty { cookieParts.append("buvid3=\(globalBuvid3)") }
+        if !globalBuvid4.isEmpty { cookieParts.append("buvid4=\(globalBuvid4)") }
+        return [
+            "cookie": cookieParts.joined(separator: "; "),
+            "Referer": "https://www.bilibili.com/video/\(bvid)/",
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
         ]
-        if videoGetterSource == "official" || isAudio {
-            requestJSON("https://api.bilibili.com/x/web-interface/view?bvid=\(videoDetails["BV"]!)", headers: headers) { respJson, isSuccess in
-                if isSuccess {
-                    if !CheckBApiError(from: respJson) { return }
-                    let cid = respJson["data"]["pages"][0]["cid"].int64!
-                    requestJSON("https://api.bilibili.com/x/player/playurl?bvid=\(videoDetails["BV"]!)&cid=\(cid)&qn=\(sessdata == "" ? 64 : 80)", headers: headers) { respJson, isSuccess in
-                        if isSuccess {
-                            if !CheckBApiError(from: respJson) { return }
-                            videoLink = respJson["data"]["durl"][0]["url"].string!.replacingOccurrences(of: "\\u0026", with: "&")
-                            videoCID = cid
-                            videoBvid = videoDetails["BV"]!
-                            #if !os(watchOS)
-                            isDecoded = true
-                            #else
-                            if !isAudio {
-                                isVideoPlayerPresented = true
-                            } else {
-                                playAudio(url: videoLink, id: videoDetails["BV"]!)
-                            }
-                            isLoading = false
-                            #endif
-                        }
+    }
+
+    private func fetchPlayableURL(bvid: String, cid: Int64, headers: HTTPHeaders, completion: @escaping (String?) -> Void) {
+        #if os(watchOS)
+        let targetQn = sessdata.isEmpty ? 32 : 64
+        #else
+        let targetQn = sessdata.isEmpty ? 64 : 80
+        #endif
+        let html5URL = "https://api.bilibili.com/x/player/playurl?bvid=\(bvid)&cid=\(cid)&qn=\(targetQn)&fnval=1&platform=html5&high_quality=1"
+        requestJSON(html5URL, headers: headers) { respJson, isSuccess in
+            if isSuccess, CheckBApiError(from: respJson, noTip: true),
+               let raw = respJson["data"]["durl"][0]["url"].string, !raw.isEmpty {
+                let cleaned = raw.replacingOccurrences(of: "\\u0026", with: "&")
+                let httpsURL = cleaned.hasPrefix("http://") ? "https://" + cleaned.dropFirst(7) : cleaned
+                completion(httpsURL)
+                return
+            }
+            // 回退：使用 WBI 签名接口请求 MP4 流
+            let params: [String: String] = [
+                "bvid": bvid,
+                "cid": String(cid),
+                "qn": String(targetQn),
+                "fnval": "1",
+                "fnver": "0",
+                "fourk": "0",
+                "platform": "html5",
+                "high_quality": "1"
+            ]
+            biliWbiSign(parameters: params) { signed in
+                guard let signed else {
+                    completion(nil)
+                    return
+                }
+                requestJSON("https://api.bilibili.com/x/player/wbi/playurl?\(signed)", headers: headers) { wbiJson, wbiSuccess in
+                    if wbiSuccess, CheckBApiError(from: wbiJson),
+                       let raw = wbiJson["data"]["durl"][0]["url"].string, !raw.isEmpty {
+                        let cleaned = raw.replacingOccurrences(of: "\\u0026", with: "&")
+                        let httpsURL = cleaned.hasPrefix("http://") ? "https://" + cleaned.dropFirst(7) : cleaned
+                        completion(httpsURL)
+                    } else {
+                        completion(nil)
                     }
                 }
             }
+        }
+    }
+
+    func decodeVideo(isAudio: Bool = false) {
+        guard let bvid = videoDetails["BV"], !bvid.isEmpty else {
+            #if os(watchOS)
+            isLoading = false
+            #endif
+            tipWithText("视频信息无效", symbol: "xmark.circle.fill")
+            return
+        }
+        let headers = makePlayHeaders(bvid: bvid)
+        let finishWithError: (String) -> Void = { msg in
+            #if os(watchOS)
+            isLoading = false
+            #endif
+            tipWithText(msg, symbol: "xmark.circle.fill")
+        }
+        if videoGetterSource == "official" || isAudio {
+            let resolveWithCID: (Int64) -> Void = { cid in
+                fetchPlayableURL(bvid: bvid, cid: cid, headers: headers) { playableURL in
+                    guard let playableURL else {
+                        finishWithError("视频地址解析失败")
+                        return
+                    }
+                    videoLink = playableURL
+                    videoCID = cid
+                    videoBvid = bvid
+                    #if !os(watchOS)
+                    isDecoded = true
+                    #else
+                    if !isAudio {
+                        isVideoPlayerPresented = true
+                    } else {
+                        playAudio(url: videoLink, id: bvid)
+                    }
+                    isLoading = false
+                    #endif
+                }
+            }
+            if let firstCidStr = videoPages.first?["CID"], let cachedCid = Int64(firstCidStr), cachedCid > 0 {
+                resolveWithCID(cachedCid)
+            } else {
+                requestJSON("https://api.bilibili.com/x/web-interface/view?bvid=\(bvid)", headers: headers) { respJson, isSuccess in
+                    guard isSuccess else {
+                        finishWithError("网络请求失败")
+                        return
+                    }
+                    guard CheckBApiError(from: respJson),
+                          let cid = respJson["data"]["pages"][0]["cid"].int64, cid > 0 else {
+                        finishWithError("获取视频分P失败")
+                        return
+                    }
+                    resolveWithCID(cid)
+                }
+            }
         } else if videoGetterSource == "injahow" {
-            requestString("https://api.injahow.cn/bparse/?bv=\(videoDetails["BV"]!.dropFirst().dropFirst())&p=1&type=video&q=80&format=mp4&otype=url") { respStr, isSuccess in
-                if isSuccess {
+            requestString("https://api.injahow.cn/bparse/?bv=\(bvid.dropFirst().dropFirst())&p=1&type=video&q=80&format=mp4&otype=url") { respStr, isSuccess in
+                if isSuccess, VideoPlaybackURL.parse(respStr) != nil {
                     videoLink = respStr
-                    videoBvid = videoDetails["BV"]!
+                    videoBvid = bvid
                     #if !os(watchOS)
                     isDecoded = true
                     #else
                     isVideoPlayerPresented = true
                     isLoading = false
                     #endif
+                } else {
+                    finishWithError("第三方解析源失败，建议切换官方源")
                 }
             }
         }
@@ -1316,36 +1393,95 @@ struct VideoDetailView: View {
             })
         }
         
-        @inline(__always)
         func decodeVideo(forPageIndex pageIndex: Int? = nil) {
+            guard let bvid = videoDetails["BV"], !bvid.isEmpty else {
+                isLoading = false
+                tipWithText("视频信息无效", symbol: "xmark.circle.fill")
+                return
+            }
+            var cookieParts = [String]()
+            if !sessdata.isEmpty { cookieParts.append("SESSDATA=\(sessdata)") }
+            if !globalBuvid3.isEmpty { cookieParts.append("buvid3=\(globalBuvid3)") }
+            if !globalBuvid4.isEmpty { cookieParts.append("buvid4=\(globalBuvid4)") }
             let headers: HTTPHeaders = [
-                "cookie": "SESSDATA=\(sessdata); buvid3=\(globalBuvid3); buvid4=\(globalBuvid4)",
-                "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                "cookie": cookieParts.joined(separator: "; "),
+                "Referer": "https://www.bilibili.com/video/\(bvid)/",
+                "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
             ]
+            let targetIndex = pageIndex ?? 0
             if videoGetterSource == "official" {
-                requestJSON("https://api.bilibili.com/x/web-interface/view?bvid=\(videoDetails["BV"]!)", headers: headers) { respJson, isSuccess in
-                    if isSuccess {
-                        if !CheckBApiError(from: respJson) { return }
-                        let cid = respJson["data"]["pages"][pageIndex ?? 0]["cid"].int64!
-                        requestJSON("https://api.bilibili.com/x/player/playurl?bvid=\(videoDetails["BV"]!)&cid=\(cid)&qn=\(sessdata == "" ? 64 : 80)", headers: headers) { respJson, isSuccess in
-                            if isSuccess {
-                                if !CheckBApiError(from: respJson) { return }
-                                videoLink = respJson["data"]["durl"][0]["url"].string!.replacingOccurrences(of: "\\u0026", with: "&")
-                                videoCID = cid
-                                videoBvid = videoDetails["BV"]!
-                                isVideoPlayerPresented = true
+                let targetQn = sessdata.isEmpty ? 32 : 64
+                let resolvePage: (Int64) -> Void = { cid in
+                    let playUrl = "https://api.bilibili.com/x/player/playurl?bvid=\(bvid)&cid=\(cid)&qn=\(targetQn)&fnval=1&platform=html5&high_quality=1"
+                    requestJSON(playUrl, headers: headers) { respJson, isSuccess in
+                        if isSuccess, CheckBApiError(from: respJson, noTip: true),
+                           let raw = respJson["data"]["durl"][0]["url"].string, !raw.isEmpty {
+                            let cleaned = raw.replacingOccurrences(of: "\\u0026", with: "&")
+                            videoLink = cleaned.hasPrefix("http://") ? "https://" + cleaned.dropFirst(7) : cleaned
+                            videoCID = cid
+                            videoBvid = bvid
+                            isVideoPlayerPresented = true
+                            isLoading = false
+                            return
+                        }
+                        let params: [String: String] = [
+                            "bvid": bvid,
+                            "cid": String(cid),
+                            "qn": String(targetQn),
+                            "fnval": "1",
+                            "fnver": "0",
+                            "fourk": "0",
+                            "platform": "html5",
+                            "high_quality": "1"
+                        ]
+                        biliWbiSign(parameters: params) { signed in
+                            guard let signed else {
                                 isLoading = false
+                                tipWithText("视频地址解析失败", symbol: "xmark.circle.fill")
+                                return
+                            }
+                            requestJSON("https://api.bilibili.com/x/player/wbi/playurl?\(signed)", headers: headers) { wbiJson, wbiSuccess in
+                                if wbiSuccess, CheckBApiError(from: wbiJson),
+                                   let raw = wbiJson["data"]["durl"][0]["url"].string, !raw.isEmpty {
+                                    let cleaned = raw.replacingOccurrences(of: "\\u0026", with: "&")
+                                    videoLink = cleaned.hasPrefix("http://") ? "https://" + cleaned.dropFirst(7) : cleaned
+                                    videoCID = cid
+                                    videoBvid = bvid
+                                    isVideoPlayerPresented = true
+                                    isLoading = false
+                                } else {
+                                    isLoading = false
+                                    tipWithText("视频地址解析失败", symbol: "xmark.circle.fill")
+                                }
                             }
                         }
                     }
                 }
+                if videoPages.indices.contains(targetIndex),
+                   let cidStr = videoPages[targetIndex]["CID"],
+                   let cachedCid = Int64(cidStr), cachedCid > 0 {
+                    resolvePage(cachedCid)
+                } else {
+                    requestJSON("https://api.bilibili.com/x/web-interface/view?bvid=\(bvid)", headers: headers) { respJson, isSuccess in
+                        guard isSuccess, CheckBApiError(from: respJson),
+                              let cid = respJson["data"]["pages"][targetIndex]["cid"].int64, cid > 0 else {
+                            isLoading = false
+                            tipWithText("获取分P信息失败", symbol: "xmark.circle.fill")
+                            return
+                        }
+                        resolvePage(cid)
+                    }
+                }
             } else if videoGetterSource == "injahow" {
-                requestString("https://api.injahow.cn/bparse/?bv=\(videoDetails["BV"]!.dropFirst().dropFirst())&p=\((pageIndex ?? 0) + 1)&type=video&q=80&format=mp4&otype=url") { respStr, isSuccess in
-                    if isSuccess {
+                requestString("https://api.injahow.cn/bparse/?bv=\(bvid.dropFirst().dropFirst())&p=\(targetIndex + 1)&type=video&q=80&format=mp4&otype=url") { respStr, isSuccess in
+                    if isSuccess, VideoPlaybackURL.parse(respStr) != nil {
                         videoLink = respStr
-                        videoBvid = videoDetails["BV"]!
+                        videoBvid = bvid
                         isVideoPlayerPresented = true
                         isLoading = false
+                    } else {
+                        isLoading = false
+                        tipWithText("第三方解析源失败", symbol: "xmark.circle.fill")
                     }
                 }
             }

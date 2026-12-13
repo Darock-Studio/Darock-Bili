@@ -133,19 +133,7 @@ struct CommentsView: View {
                                     }
                                 }
                                 .padding()
-                                .wrapIf({ if #available(iOS 26.0, watchOS 26.0, *) { true } else { false } }()) { content in
-                                    if #available(iOS 26.0, watchOS 26.0, *) {
-                                        content
-                                            .glassEffect(in: RoundedRectangle(cornerRadius: 7))
-                                    }
-                                } else: { content in
-                                    content
-                                        .background {
-                                            RoundedRectangle(cornerRadius: 7)
-                                                .foregroundColor(.white)
-                                                .opacity(0.5)
-                                        }
-                                }
+                                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 7))
                             }
                             HStack {
                                 Label(comments[i]["Like"]!, systemImage: comments[i]["UserAction"]! == "1" ? "hand.thumbsup.fill" : "hand.thumbsup")
