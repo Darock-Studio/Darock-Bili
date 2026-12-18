@@ -164,6 +164,9 @@ struct MainView: View {
         @State private var isShowDisableNewVerTip = false
         @State private var isLoadingNew = false
         @State private var isFailedToLoad = false
+        @State private var isAppendFailed = false
+        @State private var emptyAppendExhausted = false
+        @State private var loadGeneration = 0
         @State private var showedAvidList = [UInt64]()
         @State private var seenBvids = Set<String>()
         @State private var freshCount = 1
@@ -268,6 +271,15 @@ struct MainView: View {
                                 if isLoadingNew {
                                     ProgressView()
                                         .centerAligned()
+                                } else if emptyAppendExhausted || isAppendFailed {
+                                    Button {
+                                        emptyAppendExhausted = false
+                                        isAppendFailed = false
+                                        LoadNewVideos()
+                                    } label: {
+                                        Label(isAppendFailed ? "Home.more.error" : "Home.more", systemImage: "arrow.clockwise")
+                                            .centerAligned()
+                                    }
                                 }
                             }
                         } else if isFailedToLoad {
@@ -360,10 +372,19 @@ struct MainView: View {
             .sheet(isPresented: $isNetworkFixPresented, content: { NetworkFixView() })
         }
         
-        func LoadNewVideos(clearWhenFinish: Bool = false) {
-            if isLoadingNew && !clearWhenFinish { return }
+        func LoadNewVideos(clearWhenFinish: Bool = false, emptyRetryCount: Int = 0) {
+            if clearWhenFinish {
+                loadGeneration += 1
+                emptyAppendExhausted = false
+                isAppendFailed = false
+            } else if emptyRetryCount == 0 {
+                if isLoadingNew { return }
+                emptyAppendExhausted = false
+                isAppendFailed = false
+            }
             isLoadingNew = true
             isFailedToLoad = false
+            let requestGeneration = loadGeneration
             let currentFreshIdx = freshCount
             freshCount += 1
 
@@ -394,19 +415,23 @@ struct MainView: View {
                 params["last_showlist"] = showedAvidList.suffix(30).map { "av_\($0)" }.joined(separator: ",")
             }
             biliWbiSign(parameters: params) { signed in
+                guard requestGeneration == loadGeneration else { return }
                 guard let signed else {
                     isLoadingNew = false
-                    isFailedToLoad = true
+                    isFailedToLoad = videos.isEmpty
+                    isAppendFailed = !videos.isEmpty
                     if isShowNetworkFixing {
                         isNetworkFixPresented = true
                     }
                     return
                 }
                 requestJSON("https://api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd?\(signed)", headers: headers) { respJson, isSuccess in
-                    defer { isLoadingNew = false }
+                    guard requestGeneration == loadGeneration else { return }
                     if isSuccess {
                         if !CheckBApiError(from: respJson) {
+                            isLoadingNew = false
                             isFailedToLoad = videos.isEmpty
+                            isAppendFailed = !videos.isEmpty
                             return
                         }
                         let datas = respJson["data"]["item"]
@@ -444,6 +469,15 @@ struct MainView: View {
                         } else {
                             toAppend = batch
                         }
+                        if !clearWhenFinish && toAppend.isEmpty {
+                            if emptyRetryCount < 2 {
+                                LoadNewVideos(clearWhenFinish: false, emptyRetryCount: emptyRetryCount + 1)
+                            } else {
+                                emptyAppendExhausted = true
+                                isLoadingNew = false
+                            }
+                            return
+                        }
                         for item in toAppend {
                             if let bvid = item["BV"] {
                                 seenBvids.insert(bvid)
@@ -454,8 +488,13 @@ struct MainView: View {
                         if showedAvidList.count > 60 {
                             showedAvidList.removeFirst(showedAvidList.count - 60)
                         }
+                        emptyAppendExhausted = false
+                        isAppendFailed = false
+                        isLoadingNew = false
                     } else {
+                        isLoadingNew = false
                         isFailedToLoad = videos.isEmpty
+                        isAppendFailed = !videos.isEmpty
                         if isShowNetworkFixing {
                             isNetworkFixPresented = true
                         }

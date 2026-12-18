@@ -274,6 +274,7 @@ struct UserDynamicMainView: View {
     @State private var nextLoadPage = 1
     @State private var lastDynamicID = ""
     @State private var isLoadingNew = false
+    @State private var loadGeneration = 0
     @State private var isDynamicSendPresented = false
     @State private var previewImage: DynamicPreviewImage?
     var body: some View {
@@ -540,16 +541,19 @@ struct UserDynamicMainView: View {
     }
 
     private func resetAndReload() {
+        loadGeneration += 1
         lastDynamicID = ""
         nextLoadPage = 1
         seenDynamicIDs.removeAll()
         dynamics.removeAll()
-        ContinueLoadDynamic()
+        isLoadingNew = false
+        ContinueLoadDynamic(force: true)
     }
     
-    func ContinueLoadDynamic() {
-        guard !isLoadingNew else { return }
+    func ContinueLoadDynamic(force: Bool = false) {
+        guard force || !isLoadingNew else { return }
         isLoadingNew = true
+        let requestGeneration = loadGeneration
         var cookieParts = ["SESSDATA=\(sessdata)"]
         if !globalBuvid3.isEmpty { cookieParts.append("buvid3=\(globalBuvid3)") }
         if !globalBuvid4.isEmpty { cookieParts.append("buvid4=\(globalBuvid4)") }
@@ -560,6 +564,7 @@ struct UserDynamicMainView: View {
         ]
         let offsetParam = lastDynamicID.isEmpty ? "" : "&offset=\(lastDynamicID)"
         requestJSON("https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all?type=all\(offsetParam)&page=\(nextLoadPage)&features=itemOpusStyle", headers: headers) { respJson, isSuccess in
+            guard requestGeneration == loadGeneration else { return }
             defer { isLoadingNew = false }
             if isSuccess {
                 if !CheckBApiError(from: respJson) { return }

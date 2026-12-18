@@ -209,12 +209,13 @@ struct ArticleView: View {
                     let parsed = Self.parseArticleHTML(html)
                     DispatchQueue.main.async {
                         self.isLoading = false
-                        if parsed.blocks.isEmpty && parsed.title.isEmpty {
-                            self.errorMessage = "未能加载专栏内容，可能已被删除或触发校验"
+                        if !parsed.title.isEmpty { self.title = parsed.title }
+                        if !parsed.author.isEmpty { self.authorName = parsed.author }
+                        if !parsed.pubTime.isEmpty { self.publishTime = parsed.pubTime }
+                        if parsed.blocks.isEmpty {
+                            self.blocks = []
+                            self.errorMessage = "未能加载专栏正文内容，可能已被删除或触发校验"
                         } else {
-                            self.title = parsed.title
-                            self.authorName = parsed.author
-                            self.publishTime = parsed.pubTime
                             self.blocks = parsed.blocks
                         }
                     }
@@ -227,24 +228,29 @@ struct ArticleView: View {
     }
 
     private static func parseArticleHTML(_ html: String) -> (title: String, author: String, pubTime: String, blocks: [ArticleBlock]) {
+        var bestTitle = ""
+        var bestAuthor = ""
+        var bestTime = ""
+
         // 1. 优先解析新版 B 站 Opus / 专栏内置的 window.__INITIAL_STATE__ JSON
         if let jsonString = extractInitialStateJSON(from: html),
            let data = jsonString.data(using: .utf8),
            let root = try? JSON(data: data) {
             if let modules = root["detail"]["modules"].array, !modules.isEmpty {
-                var parsedTitle = root["detail"]["basic"]["title"].string ?? ""
-                var parsedAuthor = ""
-                var parsedTime = ""
+                let basicTitle = (root["detail"]["basic"]["title"].string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !basicTitle.isEmpty { bestTitle = basicTitle }
                 var parsedBlocks = [ArticleBlock]()
 
                 for module in modules {
                     switch module["module_type"].stringValue {
                     case "MODULE_TYPE_TITLE":
                         let t = module["module_title"]["text"].stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !t.isEmpty { parsedTitle = t }
+                        if !t.isEmpty { bestTitle = t }
                     case "MODULE_TYPE_AUTHOR":
-                        parsedAuthor = module["module_author"]["name"].stringValue
-                        parsedTime = module["module_author"]["pub_time"].stringValue
+                        let author = module["module_author"]["name"].stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let pubTime = module["module_author"]["pub_time"].stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !author.isEmpty { bestAuthor = author }
+                        if !pubTime.isEmpty { bestTime = pubTime }
                     case "MODULE_TYPE_CONTENT":
                         for para in module["module_content"]["paragraphs"].arrayValue {
                             let paraType = para["para_type"].intValue
@@ -280,19 +286,21 @@ struct ArticleView: View {
                         break
                     }
                 }
-                if !parsedBlocks.isEmpty || !parsedTitle.isEmpty {
-                    return (parsedTitle, parsedAuthor, parsedTime, parsedBlocks)
+                if !parsedBlocks.isEmpty {
+                    return (bestTitle, bestAuthor, bestTime, parsedBlocks)
                 }
             }
 
             // 兼容旧版专栏 readInfo.content HTML
+            let legacyTitle = root["readInfo"]["title"].stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let legacyAuthor = root["readInfo"]["author"]["name"].stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if bestTitle.isEmpty && !legacyTitle.isEmpty { bestTitle = legacyTitle }
+            if bestAuthor.isEmpty && !legacyAuthor.isEmpty { bestAuthor = legacyAuthor }
             let legacyContent = root["readInfo"]["content"].stringValue
             if !legacyContent.isEmpty {
-                let legacyTitle = root["readInfo"]["title"].stringValue
-                let legacyAuthor = root["readInfo"]["author"]["name"].stringValue
                 let legacyBlocks = parseHTMLBody(legacyContent)
-                if !legacyBlocks.isEmpty || !legacyTitle.isEmpty {
-                    return (legacyTitle, legacyAuthor, "", legacyBlocks)
+                if !legacyBlocks.isEmpty {
+                    return (bestTitle, bestAuthor, bestTime, legacyBlocks)
                 }
             }
         }
@@ -300,12 +308,14 @@ struct ArticleView: View {
         // 2. 回退到 SwiftSoup 解析 DOM（兼容 Opus DOM 与传统文章 DOM）
         do {
             let doc = try SwiftSoup.parse(html)
-            let parsedTitle = (try? doc.select(".opus-module-title__text, .title, h1").first()?.text())?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let parsedAuthor = (try? doc.select(".opus-module-author__name, .author-name").first()?.text())?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let domTitle = (try? doc.select(".opus-module-title__text, .title, h1").first()?.text())?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let domAuthor = (try? doc.select(".opus-module-author__name, .author-name").first()?.text())?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if bestTitle.isEmpty && !domTitle.isEmpty { bestTitle = domTitle }
+            if bestAuthor.isEmpty && !domAuthor.isEmpty { bestAuthor = domAuthor }
             if let container = try doc.select(".opus-module-content, .article-holder, #read-article-holder").first() {
                 let blocks = parseContainerElements(container)
-                if !blocks.isEmpty || !parsedTitle.isEmpty {
-                    return (parsedTitle, parsedAuthor, "", blocks)
+                if !blocks.isEmpty {
+                    return (bestTitle, bestAuthor, bestTime, blocks)
                 }
             }
             var fallbackBlocks = [ArticleBlock]()
@@ -316,10 +326,10 @@ struct ArticleView: View {
                     fallbackBlocks.append(ArticleBlock(kind: .text(text, isBold: false)))
                 }
             }
-            return (parsedTitle, parsedAuthor, "", fallbackBlocks)
+            return (bestTitle, bestAuthor, bestTime, fallbackBlocks)
         } catch {
             debugPrint(error)
-            return ("", "", "", [])
+            return (bestTitle, bestAuthor, bestTime, [])
         }
     }
 

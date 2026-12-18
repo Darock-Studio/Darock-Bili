@@ -426,6 +426,8 @@ struct VideoPlayerView: View {
     @State private var isPlaybackErrorPresented = false
     @State private var playbackErrorMessage = "播放地址无效，请返回重试或更换解析源。"
     @State private var isFinishedInit = false
+    @State private var hasReportedInitialPlay = false
+    @State private var danmakuRequestID = 0
     @State private var willBeginFullScreenPresentation = false
     @State private var showDanmakus = [ParsedDanmaku]()
     @State private var danmakuOffset: CGFloat = 0
@@ -614,6 +616,11 @@ struct VideoPlayerView: View {
             #endif
         }
         .onAppear {
+            #if !os(watchOS)
+            if didEnterGoodVideo {
+                didEnterGoodVideo = false
+            }
+            #endif
             if !isFinishedInit {
                 guard let url = VideoPlaybackURL.parse(videoLink) else {
                     playbackErrorMessage = "播放地址无效，请返回重试或更换解析源。"
@@ -640,8 +647,11 @@ struct VideoPlayerView: View {
                 
                 #if !os(watchOS)
                 if isRecordHistory {
-                    AF.request("https://api.bilibili.com/x/click-interface/web/heartbeat", method: .post, parameters: ["bvid": videoBvid, "mid": dedeUserID, "type": 3, "dt": 2, "play_type": 2, "csrf": biliJct], headers: headers).response { _ in }
-                    
+                    if !hasReportedInitialPlay {
+                        hasReportedInitialPlay = true
+                        AF.request("https://api.bilibili.com/x/click-interface/web/heartbeat", method: .post, parameters: ["bvid": videoBvid, "mid": dedeUserID, "type": 3, "dt": 2, "play_type": 2, "csrf": biliJct], headers: headers).response { _ in }
+                    }
+                    playerTimer?.invalidate()
                     playerTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in
                         let headers: HTTPHeaders = [
                             "cookie": "SESSDATA=\(sessdata)"
@@ -650,13 +660,17 @@ struct VideoPlayerView: View {
                     }
                 }
                 #else
-                if recordHistoryTime == "play" {
+                if recordHistoryTime == "play" && !hasReportedInitialPlay {
+                    hasReportedInitialPlay = true
                     AF.request("https://api.bilibili.com/x/click-interface/web/heartbeat", method: .post, parameters: ["bvid": videoBvid, "mid": dedeUserID, "type": 3, "dt": 2, "play_type": 2, "csrf": biliJct], headers: headers).response { _ in }
                 }
                 #endif
                 
-                UpdateDanmaku()
+                if showDanmakus.isEmpty {
+                    UpdateDanmaku()
+                }
                 
+                playProgressTimer?.invalidate()
                 playProgressTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { _ in
                     guard player.timeControlStatus == .playing else { return }
                     let current = player.currentTime().seconds
@@ -689,6 +703,7 @@ struct VideoPlayerView: View {
             playProgressTimer = nil
             itemStatusCancellable?.cancel()
             itemStatusCancellable = nil
+            danmakuRequestID += 1
             player.pause()
             let current = player.currentTime().seconds
             let duration = player.currentItem?.duration.seconds ?? 0
@@ -702,8 +717,10 @@ struct VideoPlayerView: View {
             player.replaceCurrentItem(with: nil)
             streamProxy?.invalidate()
             streamProxy = nil
+            isFinishedInit = false
         }
         .onChange(of: videoLink) {
+            danmakuRequestID += 1
             guard let url = VideoPlaybackURL.parse(videoLink) else {
                 player.pause()
                 playbackErrorMessage = "播放地址无效，请返回重试或更换解析源。"
@@ -789,8 +806,12 @@ struct VideoPlayerView: View {
     }
     
     func UpdateDanmaku() {
-        guard videoCID > 0 else { return }
-        AF.request("https://api.bilibili.com/x/v1/dm/list.so?oid=\(videoCID)").response { response in
+        danmakuRequestID += 1
+        let requestID = danmakuRequestID
+        let targetCID = videoCID
+        guard targetCID > 0 else { return }
+        AF.request("https://api.bilibili.com/x/v1/dm/list.so?oid=\(targetCID)").response { response in
+            guard self.danmakuRequestID == requestID, self.videoCID == targetCID else { return }
             guard let respData = response.data else { return }
             DispatchQueue.global(qos: .utility).async {
                 guard let danmakus = String(data: respData, encoding: .utf8),
@@ -859,6 +880,7 @@ struct VideoPlayerView: View {
                 }
 
                 DispatchQueue.main.async {
+                    guard self.danmakuRequestID == requestID, self.videoCID == targetCID else { return }
                     self.showDanmakus = filtered
                 }
             }
