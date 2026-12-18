@@ -119,8 +119,9 @@ struct CommentsView: View {
                             }
                             if commentReplies[i].count != 0 {
                                 VStack {
-                                    // Preview at most two replies; a longer thread ends with a
-                                    // total-count jump line instead of the third reply.
+                                    #if os(watchOS)
+                                    // Watch: preview at most two replies; a longer thread ends with
+                                    // a total-count jump line instead of the third reply.
                                     ForEach(0..<(min(2, commentReplies[i].count)), id: \.self) { j in
                                         Button(action: {
                                             presentRepliesGoto = commentReplies[i][j]["Rpid"]!
@@ -139,7 +140,9 @@ struct CommentsView: View {
                                     let totalReplyCount = Int(comments[i]["ReplyCount"] ?? "") ?? commentReplies[i].count
                                     if totalReplyCount > 3 {
                                         Button(action: {
-                                            presentRepliesGoto = commentReplies[i][0]["Rpid"]!
+                                            // Open the whole thread from the root comment, not
+                                            // from the first reply.
+                                            presentRepliesGoto = ""
                                             presentRepliesRootData = comments[i]
                                             isCommentRepliesPresented = true
                                         }, label: {
@@ -166,6 +169,23 @@ struct CommentsView: View {
                                         })
                                         .buttonStyle(.plain)
                                     }
+                                    #else
+                                    ForEach(0...commentReplies[i].count - 1, id: \.self) { j in
+                                        Button(action: {
+                                            presentRepliesGoto = commentReplies[i][j]["Rpid"]!
+                                            presentRepliesRootData = comments[i]
+                                            isCommentRepliesPresented = true
+                                        }, label: {
+                                            HStack {
+                                                Text("\(Text(commentReplies[i][j]["Sender"]! + ":").foregroundColor(.blue)) \(commentReplies[i][j]["Text"]!)")
+                                                    .font(.system(size: 12))
+                                                    .lineLimit(1)
+                                                Spacer()
+                                            }
+                                        })
+                                        .buttonStyle(.plain)
+                                    }
+                                    #endif
                                 }
                                 .padding()
                                 .wrapIf({ if #available(iOS 26.0, watchOS 26.0, *) { true } else { false } }()) { content in
@@ -563,6 +583,11 @@ struct CommentsView: View {
         @State private var isSenderDetailsPresented = [Bool]()
         @State private var isRootSenderPresented = false
         @State private var presentImageItem: String?
+        @State private var nextPage = 1
+        @State private var totalReplies = -1
+        @State private var isLoadingReplies = false
+        @State private var loadedReplyIDs = Set<String>()
+        @State private var didFailLoading = false
 
         init(avid: String, type: Int, goto: String, rootData: [String: String]) {
             self.avid = avid
@@ -627,12 +652,16 @@ struct CommentsView: View {
                                     .lineLimit(1)
                                     .opacity(rootLikeState == "1" ? 1 : 0.6)
                                     .onTapGesture {
-                                        let headers: HTTPHeaders = [
-                                            "cookie": "SESSDATA=\(sessdata)",
-                                            "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-                                        ]
-                                        AF.request("https://api.bilibili.com/x/v2/reply/action", method: .post, parameters: BiliCommentLike(type: type, oid: avid, rpid: Int64(root["Rpid"] ?? "0")!, action: rootLikeState == "1" ? 0 : 1, csrf: biliJct), headers: headers).response { _ in
-                                            rootLikeState = rootLikeState == "1" ? "0" : "1"
+                                        let wasLiked = rootLikeState == "1"
+                                        performLike(rpid: root["Rpid"] ?? "0", currentState: wasLiked ? "1" : "0") { success in
+                                            guard success else {
+                                                tipWithText("点赞失败", symbol: "xmark.circle.fill")
+                                                return
+                                            }
+                                            rootLikeState = wasLiked ? "0" : "1"
+                                            if let count = Int(root["Like"] ?? "") {
+                                                root["Like"] = String(max(0, count + (wasLiked ? -1 : 1)))
+                                            }
                                         }
                                     }
                                 Spacer()
@@ -642,8 +671,20 @@ struct CommentsView: View {
                         .navigationDestination(isPresented: $isRootSenderPresented, destination: { UserDetailView(uid: root["SenderID"] ?? "") })
                         Divider()
                         if replies.isEmpty {
-                            ProgressView()
+                            if didFailLoading {
+                                VStack(spacing: 8) {
+                                    Text("评论加载失败")
+                                        .font(.system(size: 14))
+                                        .foregroundColor(.secondary)
+                                    Button("重试") {
+                                        loadReplies(page: 1, proxy: proxy)
+                                    }
+                                }
                                 .padding(5)
+                            } else {
+                                ProgressView()
+                                    .padding(5)
+                            }
                         } else {
                             // One continuous connector line runs alongside every reply row.
                             HStack(alignment: .top, spacing: 8) {
@@ -659,37 +700,111 @@ struct CommentsView: View {
                                 }
                             }
                             .padding(.leading, 6)
+                            if replies.count < totalReplies {
+                                Button(action: {
+                                    loadReplies(page: nextPage, proxy: proxy)
+                                }, label: {
+                                    if isLoadingReplies {
+                                        ProgressView()
+                                    } else {
+                                        Text("Home.more")
+                                            .bold()
+                                    }
+                                })
+                                .disabled(isLoadingReplies)
+                            }
                         }
                     }
                     .padding(5)
                     .onAppear {
-                        guard replies.isEmpty else { return }
-                        let headers: HTTPHeaders = [
-                            "cookie": "SESSDATA=\(sessdata);",
-                            "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-                        ]
-                        requestJSON("https://api.bilibili.com/x/v2/reply/reply?type=\(type)&oid=\(avid)&root=\(root["Rpid"] ?? "0")", headers: headers) { respJson, isSuccess in
-                            DispatchQueue.main.async {
-                                guard isSuccess, CheckBApiError(from: respJson) else { return }
-                                for reply in respJson["data"]["replies"] {
-                                    isSenderDetailsPresented.append(false)
-                                    var emoteInfo = ""
-                                    for (emote, info) in reply.1["content"]["emote"].dictionaryValue {
-                                        emoteInfo += "|\(emote)::\(info["url"].stringValue)"
-                                    }
-                                    replies.append(["Text": reply.1["content"]["message"].string ?? "[加载失败]", "Sender": reply.1["member"]["uname"].string ?? "[加载失败]", "SenderPic": reply.1["member"]["avatar"].string ?? "E", "SenderID": String(reply.1["member"]["mid"].int ?? -1), "IP": reply.1["reply_control"]["location"].string ?? "", "UserAction": String(reply.1["action"].int ?? 0), "Rpid": reply.1["rpid_str"].string ?? "-1", "Like": String(reply.1["like"].int ?? -1), "EmoteInfo": emoteInfo])
-                                }
-                                if !goto.isEmpty {
-                                    proxy.scrollTo(goto, anchor: .top)
-                                }
-                            }
-                        }
+                        guard replies.isEmpty, !isLoadingReplies else { return }
+                        loadReplies(page: 1, proxy: proxy)
                     }
                 }
                 .navigationTitle("评论详情")
             }
             .sheet(item: $presentImageItem) { url in
                 ImageViewerView(url: url)
+            }
+        }
+
+        func loadReplies(page: Int, proxy: ScrollViewProxy) {
+            guard !isLoadingReplies else { return }
+            isLoadingReplies = true
+            didFailLoading = false
+            let headers: HTTPHeaders = [
+                "cookie": "SESSDATA=\(sessdata);",
+                "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+            ]
+            requestJSON("https://api.bilibili.com/x/v2/reply/reply?type=\(type)&oid=\(avid)&root=\(root["Rpid"] ?? "0")&pn=\(page)&ps=20", headers: headers) { respJson, isSuccess in
+                DispatchQueue.main.async {
+                    isLoadingReplies = false
+                    guard isSuccess, CheckBApiError(from: respJson) else {
+                        if replies.isEmpty {
+                            didFailLoading = true
+                        }
+                        return
+                    }
+                    let pageData = respJson["data"]["page"]
+                    if let count = pageData["count"].int {
+                        totalReplies = count
+                    }
+                    let pageReplies = respJson["data"]["replies"].arrayValue
+                    for reply in pageReplies {
+                        let rpid = reply["rpid_str"].string ?? "-1"
+                        guard rpid != "-1", !loadedReplyIDs.contains(rpid) else { continue }
+                        loadedReplyIDs.insert(rpid)
+                        appendReply(reply)
+                    }
+                    nextPage = page + 1
+                    // An empty page means the thread has no more replies even when the
+                    // reported total is stale; never offer a button that loads nothing.
+                    if pageReplies.isEmpty || totalReplies < replies.count {
+                        totalReplies = replies.count
+                    }
+                    if page == 1, goto.isEmpty == false {
+                        proxy.scrollTo(goto, anchor: .top)
+                    }
+                }
+            }
+        }
+
+        func appendReply(_ reply: JSON) {
+            isSenderDetailsPresented.append(false)
+            var emoteInfo = ""
+            for (emote, info) in reply["content"]["emote"].dictionaryValue {
+                emoteInfo += "|\(emote)::\(info["url"].stringValue)"
+            }
+            replies.append(["Text": reply["content"]["message"].string ?? "[加载失败]",
+                            "Sender": reply["member"]["uname"].string ?? "[加载失败]",
+                            "SenderPic": reply["member"]["avatar"].string ?? "E",
+                            "SenderID": String(reply["member"]["mid"].int ?? -1),
+                            "IP": reply["reply_control"]["location"].string ?? "",
+                            "UserAction": String(reply["action"].int ?? 0),
+                            "Rpid": reply["rpid_str"].string ?? "-1",
+                            "Like": String(reply["like"].int ?? -1),
+                            "EmoteInfo": emoteInfo])
+        }
+
+        /// Sends the like/unlike request and reports success only after the network call
+        /// succeeded and the server acknowledged it with code 0.
+        func performLike(rpid: String, currentState: String, completion: @escaping (Bool) -> Void) {
+            guard let rpidValue = Int64(rpid) else {
+                completion(false)
+                return
+            }
+            let headers: HTTPHeaders = [
+                "cookie": "SESSDATA=\(sessdata)",
+                "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+            ]
+            AF.request("https://api.bilibili.com/x/v2/reply/action", method: .post, parameters: BiliCommentLike(type: type, oid: avid, rpid: rpidValue, action: currentState == "1" ? 0 : 1, csrf: biliJct), headers: headers).response { response in
+                var succeeded = false
+                if response.error == nil, let data = response.data, let json = try? JSON(data: data) {
+                    succeeded = json["code"].int == 0
+                }
+                DispatchQueue.main.async {
+                    completion(succeeded)
+                }
             }
         }
 
@@ -732,12 +847,16 @@ struct CommentsView: View {
                         .lineLimit(1)
                         .opacity(replies[i]["UserAction"]! == "1" ? 1 : 0.6)
                         .onTapGesture {
-                            let headers: HTTPHeaders = [
-                                "cookie": "SESSDATA=\(sessdata)",
-                                "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-                            ]
-                            AF.request("https://api.bilibili.com/x/v2/reply/action", method: .post, parameters: BiliCommentLike(type: type, oid: avid, rpid: Int64(replies[i]["Rpid"]!)!, action: replies[i]["UserAction"]! == "1" ? 0 : 1, csrf: biliJct), headers: headers).response { _ in
-                                replies[i]["UserAction"]! = replies[i]["UserAction"]! == "1" ? "0" : "1"
+                            let wasLiked = replies[i]["UserAction"] == "1"
+                            performLike(rpid: replies[i]["Rpid"]!, currentState: wasLiked ? "1" : "0") { success in
+                                guard success else {
+                                    tipWithText("点赞失败", symbol: "xmark.circle.fill")
+                                    return
+                                }
+                                replies[i]["UserAction"] = wasLiked ? "0" : "1"
+                                if let count = Int(replies[i]["Like"] ?? "") {
+                                    replies[i]["Like"] = String(max(0, count + (wasLiked ? -1 : 1)))
+                                }
                             }
                         }
                     Spacer()
