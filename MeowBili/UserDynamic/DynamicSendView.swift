@@ -50,7 +50,8 @@ struct DynamicSendView: View {
                         } onCompletion: { suggestion in
                             dynamicText = suggestion.title
                             await suggestion.content(forType: JournalingSuggestion.Photo.self).forEach { photo in
-                                convertedImages.append(UIImage(data: try! Data(contentsOf: photo.photo))!)
+                                guard let data = try? Data(contentsOf: photo.photo), let image = UIImage(data: data) else { return }
+                                convertedImages.append(image)
                             }
                         }
                     }
@@ -99,7 +100,9 @@ struct DynamicSendView: View {
                             if convertedImages.count == 0 {
                                 sendProgressText = "正在发送..."
                                 AF.request("https://api.vc.bilibili.com/dynamic_svr/v1/dynamic_svr/create", method: .post, parameters: ["dynamic_id": 0, "type": 4, "rid": 0, "content": "\(dynamicText)\(dynamicTailSetting == "" ? "" : "\n\n    \(dynamicTailSetting)")", "csrf": biliJct], headers: headers).response { response in
+                                    #if DEBUG
                                     debugPrint(response)
+                                    #endif
                                     if let rd = response.data, let json = try? JSON(data: rd) {
                                         if !CheckBApiError(from: json) { return }
                                         tipWithText("发送成功", symbol: "checkmark.circle.fill")
@@ -219,7 +222,9 @@ struct DynamicSendView: View {
                         }()
                     ]
                 ], encoding: JSONEncoding.default, headers: headers).response { response in
+                    #if DEBUG
                     debugPrint(response)
+                    #endif
                 }
             }
         } else {

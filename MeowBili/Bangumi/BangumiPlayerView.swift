@@ -77,14 +77,17 @@ struct BangumiPlayerView: View {
                         ._statusBarHidden(true)
                         .onAppear {
                             hideDigitalTime(true)
-                            Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { timer in
-                                playerTimer = timer
-                                debugPrint(player.currentTime())
+                            playerTimer?.invalidate()
+                            playerTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in
+                                #if DEBUG
+                                debugPrint(player?.currentTime() ?? .zero)
+                                #endif
                             }
                         }
                         .onDisappear {
                             hideDigitalTime(false)
                             playerTimer?.invalidate()
+                            playerTimer = nil
                         }
                     List {
                         Section {

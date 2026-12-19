@@ -52,7 +52,7 @@ struct PersonAccountView: View {
                 NavigationLink(destination: { UserDetailView(uid: dedeUserID) }, label: {
                     HStack {
                         if userFaceUrl != "" {
-                            WebImage(url: URL(string: userFaceUrl))
+                            WebImage(url: boundedImageURL(userFaceUrl, width: 96, height: 96))
                                 .resizable()
                                 .placeholder {
                                     Circle()

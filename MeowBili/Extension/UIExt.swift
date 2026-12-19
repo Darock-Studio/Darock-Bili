@@ -252,48 +252,53 @@ func ArticleCard(_ article: [String: String]) -> some View {
 }
 #else
 @ViewBuilder
-func VideoCard(_ videoDetails: [String: String]) -> some View {
-    NavigationLink(destination: { VideoDetailView(videoDetails: videoDetails) }, label: {
-        VStack {
-            HStack {
-                WebImage(url: URL(string: videoDetails["Pic"]! + "@100w")!, options: [.progressiveLoad, .scaleDownLargeImages])
+func VideoCard(_ videoDetails: [String: String], plain: Bool = false) -> some View {
+    let link = NavigationLink(destination: { VideoDetailView(videoDetails: videoDetails) }, label: {
+        VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                WebImage(url: URL(string: videoDetails["Pic"]! + "@200w_112h_1c")!, options: [.progressiveLoad, .scaleDownLargeImages])
                     .placeholder {
-                        RoundedRectangle(cornerRadius: 7)
-                            .frame(width: 50, height: 30)
+                        RoundedRectangle(cornerRadius: 8)
+                            .frame(width: 64, height: 36)
                             .foregroundColor(Color(hex: 0x3D3D3D))
                             .redacted(reason: .placeholder)
                     }
                     .resizable()
-                    .scaledToFit()
-                    .frame(width: 50)
-                    .cornerRadius(7)
+                    .scaledToFill()
+                    .frame(width: 64, height: 36)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
                 Text(videoDetails["Title"]!)
-                    .font(.system(size: 14, weight: .bold))
+                    .font(.system(size: 13, weight: .semibold))
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                 Spacer()
             }
-            HStack {
+            HStack(spacing: 4) {
                 Image(systemName: "play.circle")
                 Text(videoDetails["View"]!.shorter())
-                    .offset(x: -3)
                 Image(systemName: "person")
                 Text(videoDetails["UP"]!)
-                    .offset(x: -3)
                 Spacer()
             }
             .lineLimit(1)
             .font(.system(size: 11))
             .opacity(0.6)
         }
+        .contentShape(RoundedRectangle(cornerRadius: 12))
     })
-    .wrapIf({ if #available(watchOS 26.0, *) { true } else { false } }()) { content in
-        if #available(watchOS 26.0, *) {
-            content
-                .buttonStyle(.glass)
-        }
+    if plain {
+        link
+            .buttonStyle(.plain)
+    } else {
+        link
+            .wrapIf({ if #available(watchOS 26.0, *) { true } else { false } }()) { content in
+                if #available(watchOS 26.0, *) {
+                    content
+                        .buttonStyle(.glass)
+                }
+            }
+            .buttonBorderShape(.roundedRectangle(radius: 14))
     }
-    .buttonBorderShape(.roundedRectangle(radius: 14))
 }
 
 @ViewBuilder

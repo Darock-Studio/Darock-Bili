@@ -68,7 +68,9 @@ struct ArticleView: View {
                             }
                         }
                     } catch {
+                        #if DEBUG
                         debugPrint(error)
+                        #endif
                         
                     }
                 }

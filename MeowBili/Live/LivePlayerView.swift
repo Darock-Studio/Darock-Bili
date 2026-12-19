@@ -33,10 +33,16 @@ struct LivePlayerView: View {
             ._statusBarHidden(true)
         #endif
             .onAppear {
-                let asset = AVURLAsset(url: URL(string: LiveDetailView.willPlayStreamUrl)!, options: ["AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15", "Referer": "https://www.bilibili.com"]])
+                guard !LiveDetailView.willPlayStreamUrl.isEmpty,
+                      let url = URL(string: LiveDetailView.willPlayStreamUrl) else { return }
+                let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15", "Referer": "https://www.bilibili.com"]])
                 let item = AVPlayerItem(asset: asset)
                 livePlayer = AVPlayer(playerItem: item)
                 livePlayer?.play()
+            }
+            .onDisappear {
+                livePlayer?.pause()
+                livePlayer = nil
             }
     }
 }

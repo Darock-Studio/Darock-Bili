@@ -44,7 +44,7 @@ struct SelfQrCardView: View {
             } content: { _ in
                 VStack {
                     HStack {
-                        WebImage(url: URL(string: userFaceUrl))
+                        WebImage(url: boundedImageURL(userFaceUrl, width: 160, height: 160))
                             .resizable()
                             .frame(width: 50, height: 50)
                             .clipShape(Circle())
