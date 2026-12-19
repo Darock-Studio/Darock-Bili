@@ -836,7 +836,9 @@ struct StorageSettingsView: View {
                                                         tmpSize = folderSize(atPath: NSTemporaryDirectory()) ?? 0
                                                     }
                                                 } catch {
+                                                    #if DEBUG
                                                     debugPrint("删除文件失败: \(error.localizedDescription)")
+                                                    #endif
                                                     DispatchQueue.main.async {
                                                         tipWithText("删除失败", symbol: "xmark.circle.fill")
                                                     }
@@ -1006,7 +1008,9 @@ struct StorageSettingsView: View {
                     vRootPath = String(AppFileManager(path: "dlds").GetPath("").path)
                     let files = AppFileManager(path: "dlds").GetRoot() ?? [[String: String]]()
                     for file in files {
+                        #if DEBUG
                         debugPrint(file)
+                        #endif
                         if !(Bool(file["isDirectory"] ?? "false") ?? false) {
                             let name = file["name"] ?? ""
                             let nameWithOutSuffix = String(name.split(separator: ".").first ?? "")
@@ -1424,7 +1428,7 @@ struct GestureSettingsView: View {
 struct BatterySettingsView: View {
     @State private var batteryLevel = 0.0
     @State private var batteryState = WKInterfaceDeviceBatteryState.unknown
-    @State private var isLowBatteryMode = isInLowBatteryMode
+    @AppStorage("IsInLowBatteryMode") private var isLowBatteryMode = false
     var body: some View {
         List {
             HStack {
@@ -1443,9 +1447,12 @@ struct BatterySettingsView: View {
                 }
         }
         .onAppear {
+            isInLowBatteryMode = isLowBatteryMode
             batteryLevel = Double(WKInterfaceDevice.current().batteryLevel * 100.0)
             batteryState = WKInterfaceDevice.current().batteryState
+            #if DEBUG
             debugPrint(batteryLevel)
+            #endif
         }
     }
 }

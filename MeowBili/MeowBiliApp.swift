@@ -52,6 +52,21 @@ var isInOfflineMode = false
 var isInLowBatteryMode = false
 #endif
 
+// Screen time is counted in memory and flushed in chunks instead of doing a
+// UserDefaults read/write plus a DateFormatter allocation every single second.
+private let screenTimeDayFormatter: DateFormatter = {
+    let formatter = DateFormatter()
+    formatter.dateFormat = "yyyy-MM-dd"
+    return formatter
+}()
+private var pendingScreenTimeSeconds = 0
+private func flushScreenTime() {
+    guard pendingScreenTimeSeconds > 0 else { return }
+    let key = "ScreenTime\(screenTimeDayFormatter.string(from: Date.now))"
+    UserDefaults.standard.set(UserDefaults.standard.integer(forKey: key) + pendingScreenTimeSeconds, forKey: key)
+    pendingScreenTimeSeconds = 0
+}
+
 // BUVID
 var globalBuvid3 = ""
 var globalBuvid4 = ""
@@ -136,14 +151,12 @@ struct DarockBiliApp: App {
     @AppStorage("IsReduceBrightness") private var isReduceBrightness = false
     @AppStorage("ReduceBrightnessPercent") private var reduceBrightnessPercent = 0.1
     @State private var screenTimeCaculateTimer: Timer?
-    @State private var isLowBatteryMode = false
+    @AppStorage("IsInLowBatteryMode") private var isLowBatteryMode = false
     // Debug Controls
     @State private var isShowingDebugControls = false
     @State private var systemResourceRefreshTimer: Timer?
     @State private var memoryUsage: Float = 0.0
     @State private var isShowMemoryUsage = false
-    @State private var currentHour = 0
-    @State private var currentMinute = 0
     // Handoff
     @State private var handoffVideoDetails = [String: String]()
     @State private var shouldPushVideoView = false
@@ -215,12 +228,8 @@ struct DarockBiliApp: App {
                 .blur(radius: isLuminanceReduced && blurWhenScreenSleep ? 12 : 0)
                 .onAppear {
                     #if os(watchOS)
-                    isInLowBatteryMode = UserDefaults.standard.bool(forKey: "IsInLowBatteryMode")
+                    isInLowBatteryMode = isLowBatteryMode
                     #endif
-                    
-                    Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
-                        UserDefaults.standard.set(isLowBatteryMode, forKey: "IsInLowBatteryMode")
-                    }
                     
                     Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { timer in
                         if isShowMemoryInScreen {
@@ -231,17 +240,15 @@ struct DarockBiliApp: App {
                             timer.invalidate()
                         }
                     }
-                    let timer = Timer(timeInterval: 1, repeats: true) { _ in
-                        currentHour = getCurrentTime().hour
-                        currentMinute = getCurrentTime().minute
-                    }
+                    // Read the clock inside the reminder check instead of syncing
+                    // @State values once per second (that re-evaluated the whole app).
                     let sleepTimeCheck = Timer(timeInterval: 60, repeats: true) { _ in
-                        if currentHour == notifyHour && currentMinute == notifyMinute && isSleepNotificationOn {
+                        guard isSleepNotificationOn else { return }
+                        let now = getCurrentTime()
+                        if now.hour == notifyHour && now.minute == notifyMinute {
                             tipWithText(String(localized: "Sleep.notification"), symbol: "bed.double.fill")
                         }
                     }
-                    RunLoop.current.add(timer, forMode: .default)
-                    timer.fire()
                     RunLoop.current.add(sleepTimeCheck, forMode: .default)
                     sleepTimeCheck.fire()
                 }
@@ -325,7 +332,9 @@ struct DarockBiliApp: App {
                 .onOpenURL { url in
                     let dec = url.absoluteString.urlDecoded()
                     let spd = dec.split(separator: "/").dropFirst()
+                    #if DEBUG
                     debugPrint(spd)
+                    #endif
                     guard spd.count >= 2 else { return }
                     switch spd[1] {
                     case "withvideodetail":
@@ -362,9 +371,9 @@ struct DarockBiliApp: App {
         .onChange(of: scenePhase) {
             switch scenePhase {
             case .background:
-                break
+                flushScreenTime()
             case .inactive:
-                break
+                flushScreenTime()
             case .active:
                 SDImageCodersManager.shared.addCoder(SDImageWebPCoder.shared)
                 SDImageCodersManager.shared.addCoder(SDImageSVGCoder.shared)
@@ -383,12 +392,11 @@ struct DarockBiliApp: App {
                 
                 if isScreenTimeEnabled {
                     if screenTimeCaculateTimer == nil {
-                        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { timer in
-                            screenTimeCaculateTimer = timer
-                            let df = DateFormatter()
-                            df.dateFormat = "yyyy-MM-dd"
-                            let dateStr = df.string(from: Date.now)
-                            UserDefaults.standard.set(UserDefaults.standard.integer(forKey: "ScreenTime\(dateStr)") + 1, forKey: "ScreenTime\(dateStr)")
+                        screenTimeCaculateTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+                            pendingScreenTimeSeconds += 1
+                            if pendingScreenTimeSeconds >= 30 {
+                                flushScreenTime()
+                            }
                         }
                     }
                 }
@@ -402,6 +410,11 @@ struct DarockBiliApp: App {
                 break
             }
         }
+        #if os(watchOS)
+        .onChange(of: isLowBatteryMode) {
+            isInLowBatteryMode = isLowBatteryMode
+        }
+        #endif
     }
 }
 
