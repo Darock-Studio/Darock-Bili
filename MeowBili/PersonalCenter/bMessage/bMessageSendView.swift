@@ -131,7 +131,9 @@ struct bMessageSendView: View {
                             "cookie": "SESSDATA=\(sessdata);"
                         ]
                         AF.request("https://api.vc.bilibili.com/web_im/v1/web_im/send_msg", method: .post, parameters: ["msg[sender_uid]": Int64(dedeUserID)!, "msg[receiver_id]": uid, "msg[receiver_type]": 1, "msg[msg_type]": 1, "msg[dev_id]": "372778FD-E359-461D-86A3-EA2BCC6FF52A", "msg[timestamp]": Date.now.timeStamp, "msg[content]": "{\"content\":\"\(sendTextCache)\"}", "csrf": biliJct], headers: headers).response { response in
+                            #if DEBUG
                             debugPrint(response)
+                            #endif
                             guard let data = response.data, let json = try? JSON(data: data) else {
                                 tipWithText(String(localized: "Direct-message.failed"), symbol: "xmark.circle.fill")
                                 return
@@ -183,7 +185,9 @@ struct bMessageSendView: View {
         ]
         requestJSON("https://api.vc.bilibili.com/svr_sync/v1/svr_sync/fetch_session_msgs?talker_id=\(uid)&session_type=1&size=20", headers: headers) { respJson, isSuccess in
             if isSuccess {
+                #if DEBUG
                 debugPrint(respJson)
+                #endif
                 if deleteAll {
                     messages.removeAll()
                 }

@@ -214,7 +214,9 @@ struct CommentsView: View {
                                             "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                                         ]
                                         AF.request("https://api.bilibili.com/x/v2/reply/action", method: .post, parameters: BiliCommentLike(type: type, oid: id, rpid: Int64(comments[i]["Rpid"]!)!, action: comments[i]["UserAction"]! == "1" ? 0 : 1, csrf: biliJct), headers: headers).response { response in
+                                            #if DEBUG
                                             debugPrint(response)
+                                            #endif
                                             comments[i]["UserAction"]! = comments[i]["UserAction"]! == "1" ? "0" : "1"
                                         }
                                     }
@@ -229,7 +231,9 @@ struct CommentsView: View {
                                             "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                                         ]
                                         AF.request("https://api.bilibili.com/x/v2/reply/hate", method: .post, parameters: BiliCommentLike(type: type, oid: id, rpid: Int64(comments[i]["Rpid"]!)!, action: comments[i]["UserAction"]! == "2" ? 0 : 1, csrf: biliJct), headers: headers).response { response in
+                                            #if DEBUG
                                             debugPrint(response)
+                                            #endif
                                             comments[i]["UserAction"]! = comments[i]["UserAction"]! == "2" ? "0" : "2"
                                         }
                                     }
@@ -313,7 +317,9 @@ struct CommentsView: View {
         } else {
             id = oid
         }
+        #if DEBUG
         debugPrint(id)
+        #endif
         let headers: HTTPHeaders = [
             "cookie": "SESSDATA=\(sessdata);",
             "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -505,7 +511,9 @@ struct CommentsView: View {
                                                         "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                                                     ]
                                                     AF.request("https://api.bilibili.com/x/v2/reply/action", method: .post, parameters: BiliCommentLike(type: type, oid: avid, rpid: Int64(replies[i]["Rpid"]!)!, action: replies[i]["UserAction"]! == "1" ? 0 : 1, csrf: biliJct), headers: headers).response { response in
+                                                        #if DEBUG
                                                         debugPrint(response)
+                                                        #endif
                                                         replies[i]["UserAction"]! = replies[i]["UserAction"]! == "1" ? "0" : "1"
                                                     }
                                                 }
@@ -520,7 +528,9 @@ struct CommentsView: View {
                                                         "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                                                     ]
                                                     AF.request("https://api.bilibili.com/x/v2/reply/hate", method: .post, parameters: BiliCommentLike(type: type, oid: avid, rpid: Int64(replies[i]["Rpid"]!)!, action: replies[i]["UserAction"]! == "2" ? 0 : 1, csrf: biliJct), headers: headers).response { response in
+                                                        #if DEBUG
                                                         debugPrint(response)
+                                                        #endif
                                                         replies[i]["UserAction"]! = replies[i]["UserAction"]! == "2" ? "0" : "2"
                                                     }
                                                 }
@@ -541,10 +551,14 @@ struct CommentsView: View {
                             "cookie": "SESSDATA=\(sessdata);",
                             "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                         ]
+                        #if DEBUG
                         debugPrint("https://api.bilibili.com/x/v2/reply/reply?type=\(type)&oid=\(avid)&root=\(rootData["Rpid"]!)")
+                        #endif
                         requestJSON("https://api.bilibili.com/x/v2/reply/reply?type=\(type)&oid=\(avid)&root=\(rootData["Rpid"]!)", headers: headers) { respJson, isSuccess in
                             if isSuccess {
+                                #if DEBUG
                                 debugPrint(respJson)
+                                #endif
                                 if !CheckBApiError(from: respJson) { return }
                                 for reply in respJson["data"]["replies"] {
                                     isSenderDetailsPresented.append(false)
@@ -891,7 +905,9 @@ struct CommentsView: View {
                                 ]
                                 AF.request("https://api.bilibili.com/x/v2/reply/add", method: .post, parameters: BiliSubmitComment(type: type, oid: id, message: sendCommentCache, csrf: biliJct), headers: headers).response { response in
                                     sendCommentCache = ""
+                                    #if DEBUG
                                     debugPrint(response)
+                                    #endif
                                     isSendingComment = false
                                     dismiss()
                                 }
@@ -915,7 +931,9 @@ struct CommentsView: View {
                 } else {
                     id = oid
                 }
+                #if DEBUG
                 debugPrint(id)
+                #endif
             }
         }
     }

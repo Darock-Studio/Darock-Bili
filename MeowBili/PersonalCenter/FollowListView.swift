@@ -105,7 +105,9 @@ struct FollowListView: View {
                                             "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                                         ]
                                         AF.request("https://api.bilibili.com/x/relation/modify", method: .post, parameters: ModifyUserRelation(fid: Int64(users[i]["UID"]!)!, act: 2, csrf: biliJct), headers: headers).response { response in
+                                            #if DEBUG
                                             debugPrint(response)
+                                            #endif
                                             guard let data = response.data, let json = try? JSON(data: data) else {
                                                 tipWithText("网络错误", symbol: "xmark.circle.fill")
                                                 return
@@ -248,7 +250,9 @@ struct FollowListView: View {
                 "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
             ]
             AF.request("https://api.bilibili.com/x/relation/modify", method: .post, parameters: ModifyUserRelation(fid: deletedUserId, act: 1, csrf: biliJct), headers: headers).response { response in
+                #if DEBUG
                 debugPrint(response)
+                #endif
                 guard let data = response.data, let json = try? JSON(data: data) else {
                     tipWithText("网络错误", symbol: "xmark.circle.fill")
                     return

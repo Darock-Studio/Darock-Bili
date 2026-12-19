@@ -44,7 +44,9 @@ struct SkinDownloadView: View {
                 }
                 .response { r in
                     if r.error == nil, let filePath = r.fileURL?.path {
+                        #if DEBUG
                         debugPrint(filePath)
+                        #endif
                         isUnzipping = true
                         do {
                             try SSZipArchive.unzipFile(atPath: filePath, toDestination: filePath.replacingOccurrences(of: "package.zip", with: "") + name, overwrite: true, password: nil)
@@ -53,10 +55,14 @@ struct SkinDownloadView: View {
                         } catch {
                             isUnzipping = false
                             tipWithText("解压失败", symbol: "xmark.circle.fill")
+                            #if DEBUG
                             debugPrint(error.localizedDescription)
+                            #endif
                         }
                     } else {
+                        #if DEBUG
                         debugPrint(r.error as Any)
+                        #endif
                     }
                 }
         }

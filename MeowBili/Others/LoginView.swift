@@ -387,7 +387,9 @@ struct LoginView: View {
                                                 "Cookie": "buvid_fp=e651c1a382430ea93631e09474e0b395; buvid3=\(UuidInfoc.gen()); buvid4=buvid4-failed-1"
                                             ]
                                             AF.request("https://passport.bilibili.com/x/passport-login/web/sms/send", method: .post, parameters: BiliSmsCodePost(cid: Int(displayCC) ?? 86, tel: Int(accountInput) ?? 0, token: loginToken, challenge: challenge, validate: validate, seccode: seccode), headers: headers).response { response in
+                                                #if DEBUG
                                                 debugPrint(response)
+                                                #endif
                                                 if let _data = response.data,
                                                    let json = try? JSON(data: _data),
                                                    let token = json["data"]["captcha_key"].string {
@@ -432,7 +434,9 @@ struct LoginView: View {
                             let data = response.data
                             if data != nil {
                                 let json = try? JSON(data: data!)
+                                #if DEBUG
                                 debugPrint(json ?? "parse error")
+                                #endif
                                 if let json, json["code"].int == 0 {
                                     if json["data"]["status"].int == 0 {
                                         guard let credentials = loginCredentials(from: response.response?.headers["Set-Cookie"], url: response.response?.url) else {

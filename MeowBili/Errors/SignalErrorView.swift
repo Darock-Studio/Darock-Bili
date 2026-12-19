@@ -67,7 +67,9 @@ struct SignalErrorView: View {
                     AF.upload(multipartFormData: { multipartFormData in
                         multipartFormData.append(("User Description: " + userDesc + "\n\n" + errorText).data(using: .utf8)!, withName: "file", fileName: UserDefaults.standard.string(forKey: "NewSignalError")!)
                     }, to: "https://api.darock.top/bili/crashfeedback/\(UserDefaults.standard.string(forKey: "NewSignalError")!.base64Encoded())", method: .post, headers: headers).responseString { response in
+                        #if DEBUG
                         debugPrint(response)
+                        #endif
                         isSending = false
                         UserDefaults.standard.set("", forKey: "NewSignalError")
                     }

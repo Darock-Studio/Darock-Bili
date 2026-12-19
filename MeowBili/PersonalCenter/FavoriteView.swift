@@ -51,7 +51,9 @@ struct FavoriteView: View {
                 ]
                 requestJSON("https://api.bilibili.com/x/v3/fav/folder/created/list-all?up_mid=\(dedeUserID)", headers: headers) { respJson, isSuccess in
                     if isSuccess {
+                        #if DEBUG
                         debugPrint(respJson)
+                        #endif
                         if !CheckBApiError(from: respJson) { return }
                         isLoaded = true
                         let datas = respJson["data"]["list"]

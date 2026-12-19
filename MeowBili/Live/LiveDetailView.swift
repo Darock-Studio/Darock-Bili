@@ -158,9 +158,13 @@ struct LiveDetailView: View {
                                     
                                     requestJSON("https://api.live.bilibili.com/room/v1/Room/playUrl?cid=\(liveDetails["ID"]!)&qn=150&platform=h5") { respJson, isSuccess in
                                         if isSuccess {
+                                            #if DEBUG
                                             debugPrint(respJson)
+                                            #endif
                                             LiveDetailView.willPlayStreamUrl = respJson["data"]["durl"][0]["url"].string ?? ""
+                                            #if DEBUG
                                             debugPrint(LiveDetailView.willPlayStreamUrl)
+                                            #endif
                                             isLivePlayerPresented = true
                                             isLoading = false
                                         }
@@ -233,9 +237,13 @@ struct LiveDetailView: View {
             #if !os(watchOS)
             requestJSON("https://api.live.bilibili.com/room/v1/Room/playUrl?cid=\(liveDetails["ID"]!)&qn=150&platform=h5") { respJson, isSuccess in
                 if isSuccess {
+                    #if DEBUG
                     debugPrint(respJson)
+                    #endif
                     LiveDetailView.willPlayStreamUrl = respJson["data"]["durl"][0]["url"].string ?? ""
+                    #if DEBUG
                     debugPrint(LiveDetailView.willPlayStreamUrl)
+                    #endif
                     isDecoded = true
                 }
             }

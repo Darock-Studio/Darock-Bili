@@ -521,7 +521,9 @@ struct VideoPlayerView: View {
             "cookie": "SESSDATA=\(sessdata)"
         ]
         AF.request("https://api.bilibili.com/x/click-interface/web/heartbeat", method: .post, parameters: parameters, headers: headers).response { response in
+            #if DEBUG
             debugPrint(response)
+            #endif
         }
     }
     

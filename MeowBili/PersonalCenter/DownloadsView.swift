@@ -96,7 +96,9 @@ struct DownloadsView: View {
                                                     metadatas.remove(at: i)
                                                 }
                                             } catch {
+                                                #if DEBUG
                                                 debugPrint("删除文件失败: \(error.localizedDescription)")
+                                                #endif
                                                 DispatchQueue.main.async {
                                                     tipWithText("删除失败", symbol: "xmark.circle.fill")
                                                 }
@@ -137,7 +139,9 @@ struct DownloadsView: View {
             metadatas.removeAll()
             let files = AppFileManager(path: "dlds").GetRoot() ?? [[String: String]]()
             for file in files {
+                #if DEBUG
                 debugPrint(file)
+                #endif
                 if !(Bool(file["isDirectory"] ?? "false") ?? false) {
                     let name = file["name"] ?? ""
                     let nameWithOutSuffix = String(name.split(separator: ".").first ?? "")
@@ -252,7 +256,9 @@ struct DownloadingListView: View {
                                     DispatchQueue.main.async {
                                         guard downloadingProgressDataList.indices.contains(i) else { return }
                                         if r.error == nil, let filePath = r.fileURL?.path {
+                                            #if DEBUG
                                             debugPrint(filePath)
+                                            #endif
                                             var detTmp = downloadResumeDatas[i] ?? [:]
                                             detTmp.updateValue(filePath, forKey: "Path")
                                             detTmp.updateValue(String(Date.now.timeIntervalSince1970), forKey: "Time")
@@ -268,7 +274,9 @@ struct DownloadingListView: View {
                                             if !failedDownloadTasks.contains(i) {
                                                 failedDownloadTasks.append(i)
                                             }
+                                            #if DEBUG
                                             debugPrint(r.error as Any)
+                                            #endif
                                         }
                                     }
                                 }

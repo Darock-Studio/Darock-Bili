@@ -262,7 +262,9 @@ struct AudioControllerView: View {
             isPlaying = status == .playing
             if status != .waitingToPlayAtSpecifiedRate {
                 currentItemTotalTime = globalAudioPlayer.currentItem?.duration.seconds ?? 0.0
+                #if DEBUG
                 debugPrint(currentItemTotalTime)
+                #endif
             }
         }
         .onReceive(globalAudioPlayer.publisher(for: \.currentItem)) { item in
@@ -287,7 +289,9 @@ struct AudioControllerView: View {
             ]
             requestJSON("https://api.bilibili.com/x/web-interface/view?bvid=\(nowPlayingVideoId)", headers: headers) { respJson, isSuccess in
                 if isSuccess {
+                    #if DEBUG
                     debugPrint(respJson)
+                    #endif
                     backgroundImageUrl = URL(string: respJson["data"]["pic"].string ?? "")
                     videoName = respJson["data"]["title"].string ?? "[加载失败]"
                 }

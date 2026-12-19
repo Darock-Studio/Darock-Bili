@@ -118,7 +118,9 @@ class AppFileManager {
         do {
             try manager.createDirectory(atPath: folderStr, withIntermediateDirectories: true)
         } catch {
+            #if DEBUG
             debugPrint("创建文件夹失败: \(error.localizedDescription)")
+            #endif
         }
     }
     /// 删除文件(夹)
@@ -136,7 +138,9 @@ class AppFileManager {
             }
             return true
         } catch {
+            #if DEBUG
             debugPrint("删除文件失败: \(error.localizedDescription)")
+            #endif
             return false
         }
     }
@@ -234,7 +238,9 @@ class AppFileManager {
         do {
             try manager.moveItem(at: srcFileUrl, to: toFileUrl)
         } catch {
+            #if DEBUG
             debugPrint("移动文件失败: \(error.localizedDescription)")
+            #endif
         }
     }
     

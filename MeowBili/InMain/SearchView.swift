@@ -356,7 +356,9 @@ struct SearchView: View {
                 if let signed {
                     requestJSON("https://api.bilibili.com/x/web-interface/wbi/search/type?\(signed)", headers: headers) { respJson, isSuccess in
                         if isSuccess {
+                            #if DEBUG
                             debugPrint(respJson)
+                            #endif
                             if !CheckBApiError(from: respJson) { return }
                             if (respJson["data"]["numResults"].int ?? -1) == 0 {
                                 isNoResult = true

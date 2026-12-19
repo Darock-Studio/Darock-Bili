@@ -127,9 +127,13 @@ public func getMemory() -> Float {
     let usedMb = Float(taskInfo.phys_footprint) / 1048576.0
     let totalMb = Float(ProcessInfo.processInfo.physicalMemory) / 1048576.0
     if result != KERN_SUCCESS {
+        #if DEBUG
         debugPrint("Memory used: ? of \(totalMb)")
+        #endif
     } else {
+        #if DEBUG
         debugPrint("Memory used: \(usedMb) of \(totalMb)")
+        #endif
     }
     return usedMb
 }

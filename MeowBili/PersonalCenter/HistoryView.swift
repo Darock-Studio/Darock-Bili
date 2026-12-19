@@ -54,7 +54,9 @@ struct HistoryView: View {
                                             ]
                                             if let bvid = videoDetail["BV"] {
                                                 AF.request("https://api.bilibili.com/x/v2/history/delete?kid=archive_\(bv2av(bvid: bvid))&csrf=\(biliJct)", method: .post, headers: headers).response { response in
+                                                    #if DEBUG
                                                     debugPrint(response)
+                                                    #endif
                                                 }
                                             }
                                         }, label: {
@@ -71,7 +73,9 @@ struct HistoryView: View {
                                                 "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                                             ]
                                             AF.request("https://api.bilibili.com/x/v2/history/delete?kid=pgc_\(bangumiData.seasonId)&csrf=\(biliJct)", method: .post, headers: headers).response { response in
+                                                #if DEBUG
                                                 debugPrint(response)
+                                                #endif
                                             }
                                         }, label: {
                                             Image(systemName: "xmark.bin.fill")
@@ -126,7 +130,9 @@ struct HistoryView: View {
                 ]
                 requestJSON("https://api.bilibili.com/x/v2/history", headers: headers) { respJson, isSuccess in
                     if isSuccess {
+                        #if DEBUG
                         debugPrint(respJson)
+                        #endif
                         if !CheckBApiError(from: respJson) { return }
                         let datas = respJson["data"]
                         if datas[0]["business"].string == nil {
@@ -253,12 +259,16 @@ struct HistoryView: View {
                                                    let videoDetail = historyDict as? [String: String],
                                                    let bvid = videoDetail["BV"] {
                                                     AF.request("https://api.bilibili.com/x/v2/history/delete?kid=archive_\(bv2av(bvid: bvid))&csrf=\(biliJct)", method: .post, headers: headers).response { response in
+                                                        #if DEBUG
                                                         debugPrint(response)
+                                                        #endif
                                                     }
                                                 } else if historyDict["Type"] as? String == "pgc",
                                                           let bangumiData = historyDict["Data"] as? BangumiData {
                                                     AF.request("https://api.bilibili.com/x/v2/history/delete?kid=pgc_\(bangumiData.seasonId)&csrf=\(biliJct)", method: .post, headers: headers).response { response in
+                                                        #if DEBUG
                                                         debugPrint(response)
+                                                        #endif
                                                     }
                                                 }
                                             } else {

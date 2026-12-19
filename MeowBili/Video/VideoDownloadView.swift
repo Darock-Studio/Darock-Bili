@@ -166,8 +166,12 @@ struct VideoDownloadView: View {
                 }
                 .response { r in
                     if r.error == nil, let filePath = r.fileURL?.path {
+                        #if DEBUG
                         debugPrint(filePath)
+                        #endif
+                        #if DEBUG
                         debugPrint(bvid)
+                        #endif
                         var detTmp = videoDetails
                         detTmp.updateValue(filePath, forKey: "Path")
                         detTmp.updateValue(String(Date.now.timeIntervalSince1970), forKey: "Time")
@@ -182,7 +186,9 @@ struct VideoDownloadView: View {
                         detTmp.updateValue("\(bvid)\(isPaged ? resolvedCID : "")", forKey: "SetKey")
                         downloadResumeDatas.updateValue(detTmp, forKey: currentDownloadingIndex)
                         failedDownloadTasks.append(currentDownloadingIndex)
+                        #if DEBUG
                         debugPrint(r.error as Any)
+                        #endif
                     }
                 }
         )

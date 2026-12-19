@@ -463,7 +463,9 @@ struct UserDynamicMainView: View {
                     didFailLoading = true
                     return
                 }
+                #if DEBUG
                 debugPrint(respJson)
+                #endif
                 let items = respJson["data"]["items"]
                 for item in items {
                     let dynamicID = item.1["id_str"].string ?? ""
@@ -528,7 +530,9 @@ struct UserDynamicMainView: View {
                             if BiliDynamicType(rawValue: item.1["type"].string ?? "DYNAMIC_TYPE_WORD") == .live {
                                 do {
                                     let liveContentJson = try JSON(data: (item.1["modules"]["module_dynamic"]["major"]["live_rcmd"]["content"].string ?? "").data(using: .utf8) ?? Data())
+                                    #if DEBUG
                                     debugPrint(liveContentJson)
+                                    #endif
                                     return ["Cover": liveContentJson["live_play_info"]["cover"].string ?? "", "Title": liveContentJson["live_play_info"]["title"].string ?? "", "ID": String(liveContentJson["live_play_info"]["room_id"].int ?? 0), "Type": liveContentJson["live_play_info"]["area_name"].string ?? "", "ViewStr": liveContentJson["live_play_info"]["watched_show"]["text_large"].string ?? "-1"]
                                 } catch {
                                     return nil
@@ -592,7 +596,9 @@ struct UserDynamicMainView: View {
                                         if BiliDynamicType(rawValue: origData["type"].string ?? "DYNAMIC_TYPE_WORD") == .live {
                                             do {
                                                 let liveContentJson = try JSON(data: (origData["modules"]["module_dynamic"]["major"]["live_rcmd"]["content"].string ?? "").data(using: .utf8) ?? Data())
+                                                #if DEBUG
                                                 debugPrint(liveContentJson)
+                                                #endif
                                                 return ["Cover": liveContentJson["live_play_info"]["cover"].string ?? "", "Title": liveContentJson["live_play_info"]["title"].string ?? "", "ID": String(liveContentJson["live_play_info"]["room_id"].int ?? 0), "Type": liveContentJson["live_play_info"]["area_name"].string ?? "", "ViewStr": liveContentJson["live_play_info"]["watched_show"]["text_large"].string ?? "-1"]
                                             } catch {
                                                 return nil

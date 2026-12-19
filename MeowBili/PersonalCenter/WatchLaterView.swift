@@ -43,7 +43,9 @@ struct WatchLaterView: View {
                                         "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                                     ]
                                     AF.request("https://api.bilibili.com/x/v2/history/toview/del", method: .post, parameters: ["aid": bv2av(bvid: laters[i]["BV"]!), "csrf": biliJct], headers: headers).response { response in
+                                        #if DEBUG
                                         debugPrint(response)
+                                        #endif
                                         tipWithText("已移除", symbol: "checkmark.circle.fill")
                                     }
                                 }, label: {
@@ -92,7 +94,9 @@ struct WatchLaterView: View {
             ]
             requestJSON("https://api.bilibili.com/x/v2/history/toview", headers: headers) { respJson, isSuccess in
                 if isSuccess {
+                    #if DEBUG
                     debugPrint(respJson)
+                    #endif
                     if !CheckBApiError(from: respJson) { return }
                     let datas = respJson["data"]["list"]
                     for data in datas {
@@ -111,7 +115,9 @@ struct WatchLaterView: View {
                             "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                         ]
                         AF.request("https://api.bilibili.com/x/v2/history/toview/del", method: .post, parameters: ["viewed": true, "csrf": biliJct], headers: headers).response { response in
+                            #if DEBUG
                             debugPrint(response)
+                            #endif
                             tipWithText("已清除", symbol: "checkmark.circle.fill")
                             isMoreMenuPresented = false
                         }

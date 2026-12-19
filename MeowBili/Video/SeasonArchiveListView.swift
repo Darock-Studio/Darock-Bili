@@ -101,7 +101,9 @@ struct SeasonArchiveListView: View {
             if let signed {
                 requestJSON("https://api.bilibili.com/x/polymer/web-space/seasons_archives_list?\(signed)", headers: headers) { respJson, isSuccess in
                     if isSuccess {
+                        #if DEBUG
                         debugPrint(respJson)
+                        #endif
                         if !CheckBApiError(from: respJson) { return }
                         backgroundImageUrl = URL(string: respJson["data"]["meta"]["cover"].string ?? "E")
                         seasonName = respJson["data"]["meta"]["name"].string ?? "[加载失败]"

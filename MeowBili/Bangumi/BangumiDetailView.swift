@@ -116,7 +116,9 @@ struct BangumiDetailView: View {
             requestJSON("https://api.bilibili.com/pgc/view/web/season?season_id=\(bangumiData.seasonId)", headers: headers) { respJson, isSuccess in
                 if isSuccess {
                     if !CheckBApiError(from: respJson) { return }
+                    #if DEBUG
                     debugPrint(respJson)
+                    #endif
                     bangumiData = .init(mediaId: respJson["result"]["media_id"].int64 ?? 0, seasonId: respJson["result"]["season_id"].int64 ?? 0, title: respJson["result"]["title"].string ?? "[加载失败]", originalTitle: respJson["result"]["subtitle"].string ?? "[加载失败]", cover: respJson["result"]["cover"].string ?? "E", description: respJson["result"]["evaluate"].string ?? "[加载失败]", score: BangumiData.Score(userCount: respJson["result"]["rating"]["count"].int ?? 0, score: respJson["result"]["rating"]["score"].float ?? 0.0), isFollow: false)
                     if let discount = respJson["result"]["payment"]["vip_discount"].int {
                         paymentData = .init(discount: discount, tip: respJson["result"]["payment"]["tip"].string ?? "[加载失败]", promotion: respJson["result"]["payment"]["vip_promotion"].string ?? "[加载失败]")
@@ -252,7 +254,9 @@ struct BangumiDetailView: View {
                             "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                         ]
                         requestJSON("https://api.bilibili.com/pgc/player/web/v2/playurl?ep_id=\(epDatas[i].epid)&qn=32&fnval=1&session=5a90f7022988409ff9fa72a3c25cd576", headers: headers) { respJson, isSuccess in
+                            #if DEBUG
                             debugPrint(respJson)
+                            #endif
                             guard isSuccess, CheckBApiError(from: respJson),
                                   let playURL = respJson["result"]["video_info"]["durl"][0]["url"].string,
                                   !playURL.isEmpty else {

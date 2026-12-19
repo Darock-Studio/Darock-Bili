@@ -167,8 +167,12 @@ struct VideoDetailView: View {
             }
             requestJSON("https://api.bilibili.com/x/web-interface/view?bvid=\(videoDetails["BV"]!)", headers: headers) { respJson, isSuccess in
                 if isSuccess {
+                    #if DEBUG
                     debugPrint("----------Prints from VideoDetailView.onAppear.*.requsetJSON(*/view)----------")
+                    #endif
+                    #if DEBUG
                     debugPrint(respJson)
+                    #endif
                     if !CheckBApiError(from: respJson) { return }
                     videoDetails.updateValue(respJson["data"]["title"].string ?? "[加载失败]", forKey: "Title")
                     videoDetails.updateValue(String(respJson["data"]["stat"]["view"].int ?? 0), forKey: "View")
@@ -223,8 +227,12 @@ struct VideoDetailView: View {
                         }
                         requestJSON("https://api.bilibili.com/x/player/v2?bvid=\(videoDetails["BV"]!)&cid=\(cid)", headers: headers) { respJson, isSuccess in
                             if isSuccess {
+                                #if DEBUG
                                 debugPrint("----------Prints from VideoDetailView.onAppear.*.requsetJSON(*/player/v2)----------")
+                                #endif
+                                #if DEBUG
                                 debugPrint(respJson)
+                                #endif
                                 if let subTitleUrl = respJson["data"]["subtitle"]["subtitles"][0]["subtitle_url"].string {
                                     requestJSON(subTitleUrl) { respJson, isSuccess in
                                         if isSuccess {
@@ -244,8 +252,12 @@ struct VideoDetailView: View {
             }
             requestJSON("https://api.bilibili.com/x/tag/archive/tags?bvid=\(videoDetails["BV"]!)", headers: headers) { respJson, isSuccess in
                 if isSuccess {
+                    #if DEBUG
                     debugPrint("----------Prints from VideoDetailView.onAppear.*.requsetJSON(*/tags)----------")
+                    #endif
+                    #if DEBUG
                     debugPrint(respJson)
+                    #endif
                     for tag in respJson["data"] {
                         tags.append(tag.1["tag_name"].string ?? "[加载失败]")
                     }
@@ -307,7 +319,9 @@ struct VideoDetailView: View {
                                     if videoPages.count <= 1 {
                                         Button(action: {
                                             isLoading = true
+                                            #if DEBUG
                                             debugPrint(videoDetails["BV"]!)
+                                            #endif
                                             decodeVideo()
                                         }, label: {
                                             Image(systemName: "play.fill")
@@ -411,7 +425,9 @@ struct VideoDetailView: View {
                         UIColor(danmakuSendColor).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
                         return (Int(red * 255) << 16) + (Int(green * 255) << 8) + Int(blue * 255)
                     }(), "fontsize": danmakuSendFontSize, "pool": 0, "mode": danmakuSendMode, "rnd": Date.now.timeStamp * 1000000, "csrf": biliJct], headers: headers).response { response in // swiftlint:disable:this collection_alignment
+                        #if DEBUG
                         debugPrint(response)
+                        #endif
                         danmakuSendCache = ""
                     }
                 }
@@ -543,7 +559,9 @@ struct VideoDetailView: View {
                                             "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                                         ]
                                         AF.request("https://api.bilibili.com/x/web-interface/archive/like", method: .post, parameters: ["bvid": videoDetails["BV"]!, "like": isLiked ? 2 : 1, "eab_x": 2, "ramval": 0, "source": "web_normal", "ga": 1, "csrf": biliJct], headers: headers).response { response in
+                                            #if DEBUG
                                             debugPrint(response)
+                                            #endif
                                             if isLiked {
                                                 tipWithText(String(localized: "Video.action.canceled"), symbol: "checkmark.circle.fill")
                                             } else {
@@ -1063,7 +1081,9 @@ struct VideoDetailView: View {
                                 "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                             ]
                             AF.request("https://api.bilibili.com/x/web-interface/archive/like", method: .post, parameters: ["bvid": videoDetails["BV"]!, "like": isLiked ? 2 : 1, "eab_x": 2, "ramval": 0, "source": "web_normal", "ga": 1, "csrf": biliJct], headers: headers).response { response in
+                                #if DEBUG
                                 debugPrint(response)
+                                #endif
                                 if isLiked {
                                     tipWithText(String(localized: "Video.action.canceled"), symbol: "checkmark.circle.fill")
                                 } else {
@@ -1305,7 +1325,9 @@ struct VideoDetailView: View {
                                 ]
                                 let avid = bv2av(bvid: videoDetails["BV"]!)
                                 AF.request("https://api.bilibili.com/x/v3/fav/resource/deal", method: .post, parameters: ["rid": avid, "type": 2, "\(isFavoriteTargetIn[i] ? "del" : "add")_media_ids": Int64(favoriteFolderList[i]["ID"]!)!, "csrf": biliJct], headers: headers).response { response in
+                                    #if DEBUG
                                     debugPrint(response)
+                                    #endif
                                     if let rpd = response.data {
                                         guard let parsedJson = try? JSON(data: rpd) else {
                                             isItemLoading[i] = false
@@ -1547,7 +1569,9 @@ private struct VideoThrowCoinView: View {
                     "User-Agent": "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                 ]
                 AF.request("https://api.bilibili.com/x/web-interface/coin/add", method: .post, parameters: BiliVideoCoin(bvid: bvid, multiply: choseCoin, csrf: biliJct), headers: headers).response { response in
+                    #if DEBUG
                     debugPrint(response)
+                    #endif
                     isCoined = true
                     tipWithText("已投币", symbol: "checkmark.circle.fill")
                     dismiss()
