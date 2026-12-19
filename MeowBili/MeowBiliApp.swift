@@ -142,8 +142,13 @@ struct DarockBiliApp: App {
     @State private var systemResourceRefreshTimer: Timer?
     @State private var memoryUsage: Float = 0.0
     @State private var isShowMemoryUsage = false
-    @State private var currentHour = 0
-    @State private var currentMinute = 0
+    @State private var hasStartedAppTimers = false
+    @State private var sleepTimeCheckTimer: Timer?
+    private static let screenTimeDateFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd"
+        return df
+    }()
     // Handoff
     @State private var handoffVideoDetails = [String: String]()
     @State private var shouldPushVideoView = false
@@ -213,33 +218,23 @@ struct DarockBiliApp: App {
                     #if os(watchOS)
                     isInLowBatteryMode = UserDefaults.standard.bool(forKey: "IsInLowBatteryMode")
                     #endif
-                    
-                    Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
-                        UserDefaults.standard.set(isLowBatteryMode, forKey: "IsInLowBatteryMode")
-                    }
-                    
-                    Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { timer in
-                        if isShowMemoryInScreen {
-                            isShowMemoryUsage = true
-                            Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
-                                memoryUsage = getMemory()
-                            }
-                            timer.invalidate()
+                    guard !hasStartedAppTimers else { return }
+                    hasStartedAppTimers = true
+
+                    if isShowMemoryInScreen {
+                        isShowMemoryUsage = true
+                        Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { _ in
+                            memoryUsage = getMemory()
                         }
                     }
-                    let timer = Timer(timeInterval: 1, repeats: true) { _ in
-                        currentHour = getCurrentTime().hour
-                        currentMinute = getCurrentTime().minute
-                    }
-                    let sleepTimeCheck = Timer(timeInterval: 60, repeats: true) { _ in
-                        if currentHour == notifyHour && currentMinute == notifyMinute && isSleepNotificationOn {
+
+                    sleepTimeCheckTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
+                        guard isSleepNotificationOn else { return }
+                        let now = getCurrentTime()
+                        if now.hour == notifyHour && now.minute == notifyMinute {
                             tipWithText(String(localized: "Sleep.notification"), symbol: "bed.double.fill")
                         }
                     }
-                    RunLoop.current.add(timer, forMode: .default)
-                    timer.fire()
-                    RunLoop.current.add(sleepTimeCheck, forMode: .default)
-                    sleepTimeCheck.fire()
                 }
                 .overlay {
                     VStack {
@@ -344,17 +339,13 @@ struct DarockBiliApp: App {
         .onChange(of: scenePhase) {
             switch scenePhase {
             case .background:
-                break
-            case .inactive:
-                break
-            case .active:
-                SDImageCodersManager.shared.addCoder(SDImageWebPCoder.shared)
-                SDImageCodersManager.shared.addCoder(SDImageSVGCoder.shared)
-                SDImageCodersManager.shared.addCoder(SDImagePDFCoder.shared)
-                SDImageCache.shared.config.shouldCacheImagesInMemory = false
-                SDImageCache.shared.config.shouldUseWeakMemoryCache = true
+                screenTimeCaculateTimer?.invalidate()
+                screenTimeCaculateTimer = nil
                 SDImageCache.shared.clearMemory()
-                
+            case .inactive:
+                screenTimeCaculateTimer?.invalidate()
+                screenTimeCaculateTimer = nil
+            case .active:
                 updateBuvid()
                 
                 #if os(watchOS)
@@ -365,12 +356,9 @@ struct DarockBiliApp: App {
                 
                 if isScreenTimeEnabled {
                     if screenTimeCaculateTimer == nil {
-                        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { timer in
-                            screenTimeCaculateTimer = timer
-                            let df = DateFormatter()
-                            df.dateFormat = "yyyy-MM-dd"
-                            let dateStr = df.string(from: Date.now)
-                            UserDefaults.standard.set(UserDefaults.standard.integer(forKey: "ScreenTime\(dateStr)") + 1, forKey: "ScreenTime\(dateStr)")
+                        screenTimeCaculateTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in
+                            let dateStr = Self.screenTimeDateFormatter.string(from: Date.now)
+                            UserDefaults.standard.set(UserDefaults.standard.integer(forKey: "ScreenTime\(dateStr)") + 15, forKey: "ScreenTime\(dateStr)")
                         }
                     }
                 }
@@ -390,6 +378,13 @@ struct DarockBiliApp: App {
 #if !os(watchOS)
 class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        SDImageCodersManager.shared.addCoder(SDImageWebPCoder.shared)
+        SDImageCodersManager.shared.addCoder(SDImageSVGCoder.shared)
+        SDImageCodersManager.shared.addCoder(SDImagePDFCoder.shared)
+        SDImageCache.shared.config.shouldCacheImagesInMemory = true
+        SDImageCache.shared.config.maxMemoryCost = 64 * 1024 * 1024
+        SDImageCache.shared.config.shouldUseWeakMemoryCache = false
+
         Task {
             do {
                 try await COKChecker(caller: .darock).appStartupAutoCheck()
@@ -443,9 +438,10 @@ class AppDelegate: NSObject, WKApplicationDelegate {
         SDImageCodersManager.shared.addCoder(SDImageWebPCoder.shared)
         SDImageCodersManager.shared.addCoder(SDImageSVGCoder.shared)
         SDImageCodersManager.shared.addCoder(SDImagePDFCoder.shared)
-        SDImageCache.shared.config.shouldCacheImagesInMemory = false
-        SDImageCache.shared.config.shouldUseWeakMemoryCache = true
-        SDImageCache.shared.clearMemory()
+        SDImageCache.shared.config.shouldCacheImagesInMemory = true
+        SDImageCache.shared.config.maxMemoryCost = 16 * 1024 * 1024
+        SDImageCache.shared.config.maxMemoryCount = 60
+        SDImageCache.shared.config.shouldUseWeakMemoryCache = false
         
         Task {
             do {
